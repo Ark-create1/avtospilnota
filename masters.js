@@ -111,6 +111,10 @@ function initMastersMap() {
         document.getElementById('mastersMap').style.cursor = '';
         openMasterModal();
     });
+    
+    
+    // ОСЬ ЦЕЙ РЯДОК ТРЕБА ДОДАТИ:
+    setTimeout(() => { mastersMap.invalidateSize(); }, 200);
 }
 
 let myLocationMarker = null;
