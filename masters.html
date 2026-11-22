@@ -248,7 +248,21 @@
     outline: none;
     transition: border-color 0.15s, background 0.15s;
   }
-
+/* Фікс висоти карти на телефонах */
+  @media (max-width: 900px) {
+    .layout { 
+      height: calc(100dvh - 56px - 58px) !important;
+      overflow: hidden !important; 
+    }
+    .main { 
+      height: 100% !important; 
+      overflow: hidden !important; 
+    }
+    #mastersMap { 
+      height: 100% !important; 
+      width: 100% !important; 
+    }
+  }
   .master-search:focus {
     border-color: var(--red);
     background: var(--bg-card);
