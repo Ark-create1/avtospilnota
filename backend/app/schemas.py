@@ -315,9 +315,6 @@ class CarCreate(BaseModel):
     engine_code: Optional[str] = Field(default="", max_length=60)
     year: Optional[int] = Field(default=None, ge=1900, le=2100)
     mileage: Optional[int] = Field(default=0, ge=0, le=5_000_000)
-    photo: Optional[str] = ""
-
-    _v_photo = field_validator("photo")(lambda cls, v: _check_image(v))
 
 
 class CarEntryCreate(BaseModel):
@@ -368,9 +365,7 @@ class CarOut(BaseModel):
     engine_code: str
     year: Optional[int]
     mileage: int
-    photo: str = ""
     created_at: int
-    entries_count: int = 0
     entries: List[CarEntryOut] = []
 
 
@@ -402,7 +397,6 @@ class MasterOut(BaseModel):
 # ---------- Chat ----------
 class ChatMessageCreate(BaseModel):
     text: str = Field(min_length=1, max_length=500)
-    room: Optional[str] = Field(default=None, max_length=40)   # slug кімнати; без нього пишемо в першу («Загальну»)
 
 
 class ChatMessageOut(BaseModel):
@@ -411,19 +405,6 @@ class ChatMessageOut(BaseModel):
     author: str
     text: str
     timestamp: int
-    room: str = ""
-
-
-class ChatRoomOut(BaseModel):
-    id: int
-    slug: str
-    title: str
-    description: str = ""
-    icon: str = "ti-hash"
-    read_only: bool = False
-    last_id: int = 0       # id останнього повідомлення в кімнаті
-    last_ts: int = 0
-    unread: int = 0        # непрочитані (лише для кімнат, що передані в ?seen=)
 
 
 # ---------- Адмінка ----------
@@ -446,12 +427,6 @@ class AdminStats(BaseModel):
     entries_total: int
     masters_total: int
     top_categories: List[dict]
-
-
-class AdminDaily(BaseModel):
-    days: List[dict]          # [{date: "YYYY-MM-DD" (UTC), users, questions, answers, topics, posts, chat}, ...] від старого до нового
-    active_24h: int           # унікальних авторів контенту (питання, відповіді, теми, повідомлення, чат) за добу
-    active_7d: int
 
 
 class AdminUserOut(BaseModel):
@@ -489,80 +464,3 @@ class AuditOut(BaseModel):
     target_id: int
     detail: str
     timestamp: int
-
-
-# ---------- Збережене ----------
-BookmarkKind = Literal["question", "answer", "topic", "post", "car", "entry", "master"]
-
-
-class BookmarkIn(BaseModel):
-    kind: BookmarkKind
-    item_id: int = Field(ge=1)
-
-
-class BookmarkItem(BaseModel):
-    kind: BookmarkKind
-    item_id: int
-    title: str
-    snippet: str = ""
-    url: str
-    author: str = ""
-    tag: str = ""              # категорія питання/теми, тип запису гаража тощо
-    timestamp: int = 0         # коли створено сам матеріал
-    saved_at: int = 0          # коли користувач його зберіг
-    photo: bool = False
-    video: bool = False
-    thumb: str = ""            # мініатюра: URL або невелике зображення (лише для поточної сторінки)
-
-
-class BookmarkList(BaseModel):
-    items: List[BookmarkItem]
-    total: int                 # скільки всього під поточним фільтром
-    counts: dict               # лічильники вкладок: all, question, answer, topic, post, car, entry, master, photo, video
-
-
-# ---------- Друзі й особисті повідомлення ----------
-class FriendCodeOut(BaseModel):
-    code: str
-
-
-class FriendRequestIn(BaseModel):
-    code: str = Field(min_length=1, max_length=40)
-
-
-class FriendOut(BaseModel):
-    name: str
-    since: int = 0
-
-
-class FriendRequestOut(BaseModel):
-    id: int
-    name: str
-    created_at: int
-
-
-class FriendsOverview(BaseModel):
-    friends: List[FriendOut]
-    incoming: List[FriendRequestOut]     # мені надіслали
-    outgoing: List[FriendRequestOut]     # я надіслав
-
-
-class DirectMessageCreate(BaseModel):
-    text: str = Field(min_length=1, max_length=1000)
-
-
-class DirectMessageOut(BaseModel):
-    id: int
-    sender: str
-    recipient: str
-    text: str
-    timestamp: int
-    read: bool = False
-
-
-class DirectThreadOut(BaseModel):
-    friend: str
-    last_id: int
-    last_text: str
-    last_ts: int
-    unread: int = 0

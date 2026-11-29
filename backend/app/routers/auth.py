@@ -1,91 +1,57 @@
-"""Хешування паролів та JWT-токени."""
-import os
-from datetime import datetime, timedelta, timezone
-from typing import Optional
-
-from jose import JWTError, jwt
-from passlib.context import CryptContext
-from fastapi import Depends, HTTPException, status
-from fastapi.security import OAuth2PasswordBearer
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
-from .database import get_db
-from . import models
+from .. import models, schemas, auth
+from ..database import get_db
+from ..ratelimit import RateLimiter
 
-# Секрет підпису токенів. Без нього застосунок не стартує: інакше будь-хто міг би підробити токен (зокрема адміна).
-# Локально для розробки: AUTOSPILNOTA_ENV=dev (тоді береться тимчасовий ключ).
-_secret = os.environ.get("AUTOSPILNOTA_SECRET_KEY")
-if not _secret:
-    if os.environ.get("AUTOSPILNOTA_ENV") == "dev":
-        _secret = "dev-only-secret-not-for-production"
-    else:
-        raise RuntimeError(
-            "Не задано AUTOSPILNOTA_SECRET_KEY (довгий випадковий рядок). "
-            "Для локальної розробки встановіть AUTOSPILNOTA_ENV=dev."
-        )
-SECRET_KEY = _secret
-ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 днів
+router = APIRouter(prefix="/auth", tags=["auth"])
 
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/login", auto_error=False)
+# З однієї IP-адреси: не більше 10 спроб входу на хвилину і 5 реєстрацій за 10 хвилин
+login_limiter = RateLimiter(10, 60, "Забагато спроб входу, зачекайте хвилину")
+register_limiter = RateLimiter(5, 600, "Забагато реєстрацій з цієї адреси, спробуйте пізніше")
 
 
-def hash_password(password: str) -> str:
-    return pwd_context.hash(password)
+@router.post("/register", response_model=schemas.TokenResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(register_limiter)])
+def register(data: schemas.UserRegister, db: Session = Depends(get_db)):
+    existing = db.query(models.User).filter(models.User.email == data.email.lower()).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="Користувач з таким email вже існує")
+    if db.query(models.User).filter(models.User.name_key == data.name.strip().casefold()).first():
+        raise HTTPException(status_code=400, detail="Це ім'я вже зайняте. Додайте, наприклад, друге ім'я чи місто")
 
-
-def verify_password(plain: str, hashed: str) -> bool:
-    return pwd_context.verify(plain, hashed)
-
-
-def create_access_token(user_id: int) -> str:
-    expire = datetime.now(timezone.utc) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    payload = {"sub": str(user_id), "exp": expire}
-    return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
-
-
-def decode_token(token: str) -> Optional[int]:
-    try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        return int(payload.get("sub"))
-    except (JWTError, ValueError, TypeError):
-        return None
-
-
-def get_current_user(
-    token: Optional[str] = Depends(oauth2_scheme),
-    db: Session = Depends(get_db),
-) -> models.User:
-    credentials_exc = HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Потрібна авторизація",
-        headers={"WWW-Authenticate": "Bearer"},
+    user = models.User(
+        name=data.name.strip(),
+        name_key=data.name.strip().casefold(),
+        email=data.email.lower(),
+        password_hash=auth.hash_password(data.password),
     )
-    if not token:
-        raise credentials_exc
-    user_id = decode_token(token)
-    if user_id is None:
-        raise credentials_exc
-    user = db.query(models.User).filter(models.User.id == user_id).first()
-    if user is None:
-        raise credentials_exc
-    return user
+    db.add(user)
+    try:
+        db.commit()
+    except IntegrityError:
+        # одночасна реєстрація з тим самим email або ім'ям
+        db.rollback()
+        raise HTTPException(status_code=400, detail="Користувач з таким email або іменем вже існує")
+    db.refresh(user)
+
+    token = auth.create_access_token(user.id)
+    return schemas.TokenResponse(access_token=token, user=schemas.UserPublic.model_validate(user))
 
 
-def get_current_user_optional(
-    token: Optional[str] = Depends(oauth2_scheme),
-    db: Session = Depends(get_db),
-) -> Optional[models.User]:
-    if not token:
-        return None
-    user_id = decode_token(token)
-    if user_id is None:
-        return None
-    return db.query(models.User).filter(models.User.id == user_id).first()
+@router.post("/login", response_model=schemas.TokenResponse, dependencies=[Depends(login_limiter)])
+def login(data: schemas.UserLogin, db: Session = Depends(get_db)):
+    user = db.query(models.User).filter(models.User.email == data.email.lower()).first()
+    if not user or not auth.verify_password(data.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="Невірний email або пароль")
+    if user.is_banned:
+        raise HTTPException(status_code=403, detail="Акаунт заблоковано")
+
+    token = auth.create_access_token(user.id)
+    return schemas.TokenResponse(access_token=token, user=schemas.UserPublic.model_validate(user))
 
 
-def require_admin(user: models.User = Depends(get_current_user)) -> models.User:
-    if not user.is_admin:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Потрібні права адміністратора")
-    return user
+@router.get("/me", response_model=schemas.UserPublic)
+def me(current_user: models.User = Depends(auth.get_current_user)):
+    return schemas.UserPublic.model_validate(current_user)

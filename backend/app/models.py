@@ -1,5 +1,4 @@
 """SQLAlchemy-моделі для АвтоСпільноти."""
-import secrets
 import time
 from sqlalchemy import Column, Integer, BigInteger, Float, String, Text, Boolean, ForeignKey, UniqueConstraint, Index, false
 from sqlalchemy.orm import relationship
@@ -9,15 +8,6 @@ from .database import Base
 
 def now_ms() -> int:
     return int(time.time() * 1000)
-
-
-# Без 0/O, 1/I/L, щоб код легко диктувати й не плутати. 31 символ на 8 позицій: близько 40 біт, перебір неможливий.
-FRIEND_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
-
-
-def generate_friend_code() -> str:
-    s = "".join(secrets.choice(FRIEND_CODE_ALPHABET) for _ in range(8))
-    return f"AS-{s[:4]}-{s[4:]}"
 
 
 class User(Base):
@@ -34,8 +24,6 @@ class User(Base):
     # Роль: user | moderator | owner. Змінюється лише власником (адмінка) або скриптом tools/make_admin.py.
     role = Column(String(20), default="user", nullable=False, server_default="user")
     is_banned = Column(Boolean, default=False, nullable=False, server_default=false())
-    # Секретний код друга (видно лише власнику). За ним інші надсилають запит у друзі; можна замінити на новий.
-    friend_code = Column(String(16), unique=True, index=True, nullable=True, default=generate_friend_code)
     created_at = Column(BigInteger, default=now_ms)
 
     # профіль
@@ -136,7 +124,6 @@ class Car(Base):
     engine_code = Column(String(60), default="")
     year = Column(Integer, nullable=True)
     mileage = Column(Integer, default=0)
-    photo = Column(Text, default="")   # головне фото авто (URL або стиснене зображення data:image/)
     created_at = Column(BigInteger, default=now_ms)
 
     owner = relationship("User", back_populates="cars")
@@ -175,31 +162,15 @@ class Master(Base):
     added_by = relationship("User", back_populates="masters")
 
 
-class ChatRoom(Base):
-    """Кімната чату (канал за темою). Список кімнат живе в базі: керується через tools/chat_rooms.py."""
-    __tablename__ = "chat_rooms"
-
-    id = Column(Integer, primary_key=True)
-    slug = Column(String(40), unique=True, nullable=False, index=True)   # короткий ключ в URL і localStorage: general, vag, bmw
-    title = Column(String(60), nullable=False)
-    description = Column(String(200), default="")
-    icon = Column(String(40), default="ti-hash")                         # назва іконки Tabler
-    position = Column(Integer, default=0)                                # порядок у списку
-    read_only = Column(Boolean, default=False, server_default=false())   # писати можуть лише модератори й власник
-    created_at = Column(BigInteger, default=now_ms)
-
-
 class ChatMessage(Base):
     __tablename__ = "chat_messages"
 
     id = Column(Integer, primary_key=True, index=True)
     author_id = Column(Integer, ForeignKey("users.id"), nullable=False)
-    room_id = Column(Integer, ForeignKey("chat_rooms.id"), nullable=True, index=True)
     text = Column(Text, nullable=False)
     timestamp = Column(BigInteger, default=now_ms)
 
     author = relationship("User", back_populates="chat_messages")
-    room = relationship("ChatRoom")
 
 
 class Vote(Base):
@@ -233,47 +204,3 @@ class AuditLog(Base):
     target_id = Column(Integer, nullable=False)
     detail = Column(Text, default="")
     timestamp = Column(BigInteger, default=now_ms, index=True)
-
-
-class Bookmark(Base):
-    """Збережене: універсальна закладка користувача на питання, відповідь, тему, допис, авто, запис гаража чи СТО."""
-    __tablename__ = "bookmarks"
-    __table_args__ = (UniqueConstraint("user_id", "kind", "item_id", name="uq_bookmark"),)
-
-    id = Column(Integer, primary_key=True)
-    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    kind = Column(String(20), nullable=False)      # question | answer | topic | post | car | entry | master
-    item_id = Column(Integer, nullable=False)
-    created_at = Column(BigInteger, default=now_ms, index=True)
-
-
-class Friendship(Base):
-    """Запит у друзі й дружба. pending: requester надіслав addressee; accepted: вони друзі (в обидва боки)."""
-    __tablename__ = "friendships"
-    __table_args__ = (UniqueConstraint("requester_id", "addressee_id", name="uq_friendship_pair"),)
-
-    id = Column(Integer, primary_key=True)
-    requester_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    addressee_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    status = Column(String(10), default="pending", nullable=False)   # pending | accepted
-    created_at = Column(BigInteger, default=now_ms)
-    responded_at = Column(BigInteger, nullable=True)
-
-    requester = relationship("User", foreign_keys=[requester_id])
-    addressee = relationship("User", foreign_keys=[addressee_id])
-
-
-class DirectMessage(Base):
-    """Особисте повідомлення між двома друзями. Розмова це всі повідомлення між парою користувачів."""
-    __tablename__ = "direct_messages"
-    __table_args__ = (Index("ix_dm_pair", "sender_id", "recipient_id", "id"),)
-
-    id = Column(Integer, primary_key=True)
-    sender_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
-    recipient_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    text = Column(Text, nullable=False)
-    timestamp = Column(BigInteger, default=now_ms, index=True)
-    read_at = Column(BigInteger, nullable=True)      # коли одержувач прочитав; NULL = ще ні
-
-    sender = relationship("User", foreign_keys=[sender_id])
-    recipient = relationship("User", foreign_keys=[recipient_id])
