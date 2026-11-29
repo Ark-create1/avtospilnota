@@ -11,8 +11,7 @@ const appState = {
 // Адреса бекенду. Змініть тут (наприклад, на https://api.ваш-домен.com) або задайте
 // window.AUTOSPILNOTA_API / localStorage 'autospilnota_api'.
 // Локально (127.0.0.1/localhost/file://) іде напряму на бекенд, на будь-якій іншій адресі (телефон по Wi-Fi, тунель) через проксі /api на тому ж хості.
-const _isLocalHost = ['127.0.0.1', 'localhost', ''].includes(location.hostname);
-const API_BASE = (window.AUTOSPILNOTA_API || localStorage.getItem('autospilnota_api') || 'https://avtospilnota-production.up.railway.app').replace(/\/$/, '');
+const API_BASE = 'https://avtospilnota-production.up.railway.app';
 const TOKEN_KEY = 'autospilnota_token';
 // Межа «мобільного» режиму в пікселях. Має збігатися з @media (max-width: 900px) у style.css.
 const MOBILE_MAX = 900;
