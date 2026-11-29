@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<script>(function(){try{var t=localStorage.getItem('autospilnota_theme');if(!t&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches)t='dark';if(t==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();</script>
+<title>Збережене — АвтоСпільнота</title>
+<meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@400;600;700&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.44.0/tabler-icons.min.css">
+<link rel="stylesheet" href="style.css">
+<style>
+  .main { height: auto; overflow: visible; }
+  .saved-title-row { display: flex; align-items: baseline; gap: 10px; margin-bottom: 14px; }
+  .saved-title-row h1 { font-family: 'Unbounded', sans-serif; font-size: 20px; margin: 0; }
+  .saved-total { color: var(--text-hint); font-size: 13px; }
+  .saved-tabs { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 8px; margin-bottom: 12px; scrollbar-width: none; }
+  .saved-tabs::-webkit-scrollbar { display: none; }
+  @media (min-width: 760px) { .saved-tabs { flex-wrap: wrap; overflow-x: visible; } }
+  .saved-tab {
+    flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--bg-card); color: inherit; font: inherit; font-size: 13px; cursor: pointer;
+  }
+  .saved-tab .n { color: var(--text-hint); font-size: 12px; }
+  .saved-tab.active { background: #1a1a1a; border-color: #1a1a1a; color: var(--on-text); }
+  .saved-tab.active .n { color: rgba(255,255,255,0.7); }
+  .saved-tab.zero:not(.active) { opacity: .55; }
+  .saved-list { display: flex; flex-direction: column; gap: 10px; }
+  .saved-card {
+    display: flex; gap: 12px; align-items: flex-start; padding: 12px; background: var(--bg-card);
+    border: 1px solid var(--border); border-radius: 14px; transition: opacity .2s;
+  }
+  .saved-card.removed { opacity: .45; }
+  .saved-media {
+    position: relative; flex: 0 0 84px; height: 84px; border-radius: 10px; overflow: hidden; background: var(--red-light);
+    display: flex; align-items: center; justify-content: center; color: var(--red); font-size: 26px; text-decoration: none;
+  }
+  .saved-media img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .saved-media .play {
+    position: absolute; right: 4px; bottom: 4px; background: rgba(0,0,0,.65); color: #fff; font-size: 11px;
+    padding: 2px 6px; border-radius: 6px;
+  }
+  .saved-body { flex: 1; min-width: 0; }
+  .saved-type { font-size: 11px; color: var(--text-hint); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 3px; }
+  .saved-item-title { display: block; font-weight: 600; font-size: 15px; line-height: 1.35; color: inherit; text-decoration: none; word-break: break-word; }
+  .saved-item-title:hover { color: var(--red); }
+  .saved-snippet { font-size: 13px; color: var(--text-hint); margin-top: 3px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .saved-meta { font-size: 12px; color: var(--text-hint); margin-top: 6px; }
+  .saved-empty { text-align: center; color: var(--text-hint); padding: 48px 16px; line-height: 1.6; }
+  .saved-empty i { font-size: 38px; display: block; margin-bottom: 8px; color: var(--red); }
+  .saved-more { display: block; margin: 16px auto 0; }
+  @media (max-width: 640px) { .saved-media { flex-basis: 64px; height: 64px; } }
+</style>
+</head>
+<body>
+
+<!-- HEADER -->
+<header class="header">
+  <a href="index.html" class="logo">
+    <span class="logo-icon"><i class="ti ti-steering-wheel" style="color:#fff; font-size:17px;"></i></span>
+    АвтоСпільнота
+  </a>
+  <nav class="header-nav">
+    <a href="index.html">Питання</a>
+    <a href="garage.html">Гараж</a>
+    <a href="masters.html">Майстри</a>
+    <a href="forum.html">Форум</a>
+  </nav>
+  <div class="header-actions">
+    <div class="profile-menu">
+      <button class="btn-ghost" id="authTriggerBtn"><i class="ti ti-user"></i> Увійти</button>
+      <div class="profile-dropdown" id="profileDropdown"></div>
+    </div>
+    <button class="btn-ghost" id="logoutBtn" style="display:none;"><i class="ti ti-logout"></i> Вийти</button>
+  </div>
+</header>
+
+<div class="layout layout-page" style="grid-template-columns: 1fr;">
+  <main class="main" style="max-width: 860px; margin: 0 auto; width: 100%; padding: 20px 20px 90px;">
+    <div class="saved-title-row">
+      <h1>Збережене</h1>
+      <span class="saved-total" id="savedTotal"></span>
+    </div>
+    <div class="saved-tabs" id="savedTabs" role="tablist" aria-label="Категорії збереженого"></div>
+    <div class="saved-list" id="savedList" aria-live="polite"></div>
+    <button type="button" class="btn-ghost saved-more" id="savedMore" style="display:none;">Показати ще</button>
+  </main>
+</div>
+
+<!-- Модалка авторизації -->
+<div class="modal" id="authModal">
+  <div class="modal-content">
+    <div class="modal-header">
+      <h3 id="authModalTitle">Увійти в акаунт</h3>
+      <button class="modal-close" id="closeAuthModal">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div class="auth-tabs">
+        <button class="auth-tab active" data-tab="login">Увійти</button>
+        <button class="auth-tab" data-tab="register">Реєстрація</button>
+      </div>
+      <form id="loginForm">
+        <input type="email" id="loginEmail" placeholder="Email адреса" required>
+        <input type="password" id="loginPassword" placeholder="Пароль" required>
+        <button type="button" class="btn-red" id="loginBtn">Увійти</button>
+      </form>
+      <form id="registerForm" style="display: none;">
+        <input type="text" id="registerName" placeholder="Ім'я та Прізвище" required>
+        <input type="email" id="registerEmail" placeholder="Email адреса" required>
+        <input type="password" id="registerPassword" placeholder="Придумайте пароль" required>
+        <button type="button" class="btn-red" id="registerBtn">Зареєструватися</button>
+      </form>
+      <div class="auth-footer">
+        <span id="authHelpText">Немає акаунту?</span>
+        <a href="#" id="switchLink">Зареєструватися</a>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="main.js"></script>
+<script src="saved.js"></script>
+</body>
+</html>
