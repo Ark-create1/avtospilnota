@@ -1,11 +1,12 @@
 """Точка входу: python -m uvicorn app.main:app --reload"""
 import os
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from .database import Base, engine
 from . import models  # noqa: F401  (реєструє моделі для create_all / Alembic)
-from .routers import auth, users, questions, topics, cars, masters, chat, admin
+from .routers import auth, users, questions, topics, cars, masters, chat, admin, bookmarks, friends, dm
 
 IS_DEV = os.environ.get("AUTOSPILNOTA_ENV") == "dev"
 
@@ -35,11 +36,42 @@ def _dev_upgrade_schema():
     except Exception as e:  # стара SQLite без DROP COLUMN тощо
         print("[dev] Не вдалося оновити локальну базу автоматично:", e)
         print("[dev] Видаліть backend/app.db (дані розробки зникнуть) і запустіть знову.")
+    try:  # секретний код друга (на продакшені це міграція 0008)
+        if "friend_code" not in cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE users ADD COLUMN friend_code VARCHAR(16)"))
+                conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_friend_code ON users (friend_code)"))
+    except Exception as e:
+        print("[dev] Не вдалося додати users.friend_code:", e)
+    try:  # кімната повідомлення чату (на продакшені це міграція 0007)
+        if "chat_messages" in insp.get_table_names() and "room_id" not in {c["name"] for c in insp.get_columns("chat_messages")}:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE chat_messages ADD COLUMN room_id INTEGER REFERENCES chat_rooms(id)"))
+    except Exception as e:
+        print("[dev] Не вдалося додати chat_messages.room_id:", e)
+    try:  # фото авто (на продакшені це міграція 0006)
+        if "cars" in insp.get_table_names() and "photo" not in {c["name"] for c in insp.get_columns("cars")}:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE cars ADD COLUMN photo TEXT DEFAULT ''"))
+    except Exception as e:
+        print("[dev] Не вдалося додати cars.photo:", e)
 
 
 if IS_DEV:
     Base.metadata.create_all(bind=engine)
     _dev_upgrade_schema()
+
+try:  # стандартні кімнати чату (на продакшені їх створює міграція 0007, тут лише страховка)
+    from .chat_rooms import ensure_default_rooms
+    ensure_default_rooms()
+except Exception as e:
+    print("[chat] Не вдалося підготувати кімнати чату:", e)
+
+try:  # коди друзів для користувачів, створених до цієї функції (на продакшені їх видає міграція 0008)
+    from .friend_codes import ensure_friend_codes
+    ensure_friend_codes()
+except Exception as e:
+    print("[friends] Не вдалося видати коди друзів:", e)
 
 app = FastAPI(title="АвтоСпільнота API")
 
@@ -57,10 +89,50 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type"],
 )
 
-for r in (auth.router, users.router, questions.router, topics.router, cars.router, cars.garage_router, masters.router, chat.router, admin.router):
+for r in (auth.router, users.router, questions.router, topics.router, cars.router, cars.garage_router, masters.router, chat.router, admin.router, bookmarks.router, friends.router, dm.router):
     app.include_router(r)
 
 
 @app.get("/health", tags=["service"])
 def health():
     return {"status": "ok"}
+
+# ====================== САЙТ (html/css/js) З ТОГО Ж СЕРВЕРА ======================
+# Сайт і API на одній адресі: фронтенд викликає /api/..., а тут префікс /api прибирається.
+@app.middleware("http")
+async def _strip_api_prefix(request, call_next):
+    path = request.scope["path"]
+    if path.startswith("/api/"):
+        request.scope["path"] = path[4:]
+        raw = request.scope.get("raw_path")
+        if raw and raw.startswith(b"/api/"):
+            request.scope["raw_path"] = raw[4:]
+    return await call_next(request)
+
+
+class SiteFiles(StaticFiles):
+    """Віддає лише файли сайту. Код бекенду, база (.db), .py, .md, .bat тощо недоступні."""
+    ALLOWED = {".html", ".css", ".js", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".ico", ".woff", ".woff2", ".json"}
+    BLOCKED_DIRS = {"backend", "venv", ".venv", ".git", "node_modules", "__pycache__"}
+
+    async def get_response(self, path, scope):
+        parts = [x for x in path.replace("\\", "/").split("/") if x]
+        ext = os.path.splitext(path)[1].lower()
+        if (parts and parts[0].lower() in self.BLOCKED_DIRS) or (ext and ext not in self.ALLOWED):
+            raise HTTPException(status_code=404)
+        return await super().get_response(path, scope)
+
+
+def _find_site_dir():
+    """Папка із index.html: AUTOSPILNOTA_SITE_DIR, або backend/site, або коренева папка проєкту (над backend)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    backend_dir = os.path.dirname(here)
+    for d in (os.environ.get("AUTOSPILNOTA_SITE_DIR"), os.path.join(backend_dir, "site"), os.path.dirname(backend_dir)):
+        if d and os.path.isfile(os.path.join(d, "index.html")):
+            return d
+    return None
+
+
+_site_dir = _find_site_dir()
+if _site_dir:
+    app.mount("/", SiteFiles(directory=_site_dir, html=True), name="site")  # має бути останнім: маршрути API мають пріоритет
