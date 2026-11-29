@@ -37,9 +37,11 @@ u1_id, U1 = make_user("Spammer")
 u2_id, U2 = make_user("Regular")
 
 # ---------- 1. кожен маршрут /admin віднесено до групи й захищено ----------
-OWNER_ONLY = {("POST", "/admin/users/{user_id}/role"), ("GET", "/admin/audit")}
+OWNER_ONLY = {("POST", "/admin/users/{user_id}/role"), ("GET", "/admin/audit"),
+              ("POST", "/admin/rooms"), ("PUT", "/admin/rooms/order"),
+              ("PATCH", "/admin/rooms/{slug}"), ("DELETE", "/admin/rooms/{slug}")}
 MOD_LEVEL = {
-    ("GET", "/admin/stats"), ("GET", "/admin/users"), ("GET", "/admin/recent"),
+    ("GET", "/admin/stats"), ("GET", "/admin/stats/daily"), ("GET", "/admin/users"), ("GET", "/admin/recent"),
     ("POST", "/admin/users/{user_id}/ban"), ("POST", "/admin/users/{user_id}/unban"),
     ("DELETE", "/admin/content/{kind}/{item_id}"),
 }
@@ -47,10 +49,13 @@ routes = {(m, r.path) for r in admin_module.router.routes for m in r.methods}
 ok(routes == OWNER_ONLY | MOD_LEVEL, "усі маршрути /admin віднесені до групи (новий маршрут без класифікації завалить тест)")
 
 def call(method, path, headers=None):
-    url = path.replace("{user_id}", "999999").replace("{kind}", "chat").replace("{item_id}", "999999")
+    url = path.replace("{user_id}", "999999").replace("{kind}", "chat").replace("{item_id}", "999999").replace("{slug}", "nope")
     if path == "/admin/recent":
         url += "?kind=chat"
     body = {"role": "user"} if path.endswith("/role") else None
+    if path == "/admin/rooms": body = {"slug": "x", "title": "x"}
+    if path == "/admin/rooms/order": body = {"slugs": []}
+    if path == "/admin/rooms/{slug}" and method == "PATCH": body = {"title": "x"}
     return c.request(method, url, headers=headers or {}, json=body)
 
 def gated(r):
@@ -75,6 +80,9 @@ ok(me_u["role"] == "user" and me_u["is_admin"] is False, "звичайний: ro
 # ---------- 3. статистика, користувачі, приватність email ----------
 st = c.get("/admin/stats", headers=MOD)
 ok(st.status_code == 200 and st.json()["users_total"] == 5, "статистика доступна модератору, рахує користувачів")
+dl = c.get("/admin/stats/daily?days=7", headers=MOD)
+ok(dl.status_code == 200 and len(dl.json()["days"]) == 7 and dl.json()["days"][-1]["users"] == 5, "динаміка по днях: 7 днів, сьогодні 5 нових користувачів")
+ok(c.get("/admin/stats/daily", headers=U2).status_code == 403, "звичайному користувачу динаміка недоступна")
 ou = c.get("/admin/users", headers=OWN).json(); mu = c.get("/admin/users", headers=MOD).json()
 ok(any(u["email"] == "regular@example.com" for u in ou), "власник бачить email користувачів")
 ok(all(u["email"] == "" for u in mu), "модератор не бачить email")
@@ -158,6 +166,21 @@ r = alembic("downgrade", "0003")
 con = sqlite3.connect(dbfile)
 adm = dict(con.execute("SELECT name, is_admin FROM users").fetchall()); con.close()
 ok(r.returncode == 0 and adm == {"Адмін": 1, "Звичайний": 0}, "downgrade повертає is_admin з ролей")
+
+# ---------- 9b. керування кімнатами чату з адмінки (лише власник) ----------
+rr = c.post("/admin/rooms", headers=OWN, json={"slug": "test-room", "title": "Тест", "description": "Опис", "icon": "ti-car"})
+ok(rr.status_code == 201 and rr.json()["slug"] == "test-room", "власник створює кімнату")
+ok(c.post("/admin/rooms", headers=OWN, json={"slug": "test-room", "title": "Ще"}).status_code == 409, "дубль ключа -> 409")
+ok(c.post("/admin/rooms", headers=OWN, json={"slug": "Bad Slug!", "title": "x"}).status_code == 422, "некоректний ключ -> 422")
+ok(c.post("/admin/rooms", headers=OWN, json={"slug": "ok2", "title": "x", "icon": "<script>"}).status_code == 422, "некоректна іконка -> 422")
+ok(c.post("/admin/rooms", headers=MOD, json={"slug": "mod-room", "title": "x"}).status_code == 403, "модератор не створює кімнати")
+ok(c.patch("/admin/rooms/test-room", headers=OWN, json={"title": "Нова", "read_only": True}).json()["read_only"] is True, "власник редагує кімнату")
+slugs = [r["slug"] for r in c.get("/chat/rooms").json()]
+ok("test-room" in slugs and slugs[-1] == "test-room", "нова кімната з'являється в кінці списку")
+ok(c.put("/admin/rooms/order", headers=OWN, json={"slugs": ["test-room"]}).status_code == 204 and c.get("/chat/rooms").json()[0]["slug"] == "test-room", "порядок змінюється")
+ok(c.put("/admin/rooms/order", headers=OWN, json={"slugs": ["немає"]}).status_code == 404, "невідомий ключ у порядку -> 404")
+ok(c.delete("/admin/rooms/test-room", headers=OWN).status_code == 204 and "test-room" not in [r["slug"] for r in c.get("/chat/rooms").json()], "власник видаляє кімнату")
+ok(c.delete("/admin/rooms/test-room", headers=OWN).status_code == 404, "повторне видалення -> 404")
 
 # ---------- 10. стара локальна база розробки оновлюється автоматично ----------
 dev_db = os.path.join(_tmp, "olddev.db")

@@ -8,6 +8,7 @@
   * кожна дія, що щось змінює, пишеться в audit_log.
 Новий маршрут у цьому файлі треба віднести до однієї з груп у tests/smoke_admin.py, інакше тест впаде.
 """
+import re
 from typing import List, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -100,6 +101,40 @@ def stats(db: Session = Depends(get_db)):
         masters_total=count(models.Master),
         top_categories=[{"category": c or "Без категорії", "count": int(n)} for c, n in cats],
     )
+
+
+# ---------- динаміка по днях ----------
+@router.get("/stats/daily", response_model=schemas.AdminDaily)
+def stats_daily(days: int = Query(14, ge=2, le=90), db: Session = Depends(get_db)):
+    """Кількість нових записів по днях (дні рахуються за UTC) і активні автори за добу та тиждень."""
+    import time
+    now = now_ms()
+    start = (now - now % DAY) - (days - 1) * DAY
+    keys = ("users", "questions", "answers", "topics", "posts", "chat")
+    series = {k: [0] * days for k in keys}
+    sources = (
+        ("users", models.User.created_at), ("questions", models.Question.timestamp),
+        ("answers", models.Answer.timestamp), ("topics", models.Topic.timestamp),
+        ("posts", models.Post.timestamp), ("chat", models.ChatMessage.timestamp),
+    )
+    for key, col in sources:
+        for (ts,) in db.query(col).filter(col >= start).all():
+            i = int((ts - start) // DAY)
+            if 0 <= i < days:
+                series[key][i] += 1
+
+    def active(since: int) -> int:
+        ids = set()
+        for model in (models.Question, models.Answer, models.Topic, models.Post, models.ChatMessage):
+            ids.update(r[0] for r in db.query(model.author_id).filter(model.timestamp >= since).distinct().all())
+        return len(ids)
+
+    rows = []
+    for i in range(days):
+        row = {"date": time.strftime("%Y-%m-%d", time.gmtime((start + i * DAY) / 1000))}
+        row.update({k: series[k][i] for k in keys})
+        rows.append(row)
+    return schemas.AdminDaily(days=rows, active_24h=active(now - DAY), active_7d=active(now - 7 * DAY))
 
 
 # ---------- користувачі ----------
@@ -275,3 +310,116 @@ def audit(
         )
         for r in rows
     ]
+
+
+# ---------- кімнати чату (лише власник) ----------
+_ROOM_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,38}$")
+_ROOM_ICON_RE = re.compile(r"^ti-[a-z0-9-]{1,40}$")
+
+
+def _room_get(db: Session, slug: str) -> models.ChatRoom:
+    r = db.query(models.ChatRoom).filter(models.ChatRoom.slug == slug).first()
+    if not r:
+        raise HTTPException(status_code=404, detail="Кімнату не знайдено")
+    return r
+
+
+def _room_out(r: models.ChatRoom) -> schemas.ChatRoomOut:
+    return schemas.ChatRoomOut(id=r.id, slug=r.slug, title=r.title, description=r.description or "",
+                               icon=r.icon or "ti-hash", read_only=bool(r.read_only))
+
+
+def _check_icon(icon: str) -> str:
+    icon = (icon or "").strip() or "ti-hash"
+    if not _ROOM_ICON_RE.match(icon):
+        raise HTTPException(status_code=422, detail="Іконка має виглядати як ti-car (назва з Tabler Icons)")
+    return icon
+
+
+@router.post("/rooms", response_model=schemas.ChatRoomOut, status_code=201, dependencies=[Depends(auth.require_owner)])
+def create_room(
+    data: schemas.RoomCreate,
+    actor: models.User = Depends(auth.require_owner),
+    db: Session = Depends(get_db),
+):
+    slug = data.slug.strip().lower()
+    if not _ROOM_SLUG_RE.match(slug):
+        raise HTTPException(status_code=422, detail="Ключ кімнати: лише a-z, 0-9 і дефіс, до 39 символів")
+    if db.query(models.ChatRoom).filter(models.ChatRoom.slug == slug).first():
+        raise HTTPException(status_code=409, detail="Кімната з таким ключем уже є")
+    title = " ".join(data.title.split())
+    if not title:
+        raise HTTPException(status_code=422, detail="Вкажіть назву")
+    last = db.query(func.max(models.ChatRoom.position)).scalar()
+    room = models.ChatRoom(slug=slug, title=title, description=" ".join(data.description.split()),
+                           icon=_check_icon(data.icon), read_only=data.read_only,
+                           position=(last + 1) if last is not None else 0)
+    db.add(room)
+    db.flush()
+    _log(db, actor, "room_create", "chat_room", room.id, slug)
+    db.commit()
+    return _room_out(room)
+
+
+@router.put("/rooms/order", status_code=204, dependencies=[Depends(auth.require_owner)])
+def order_rooms(
+    data: schemas.RoomOrder,
+    actor: models.User = Depends(auth.require_owner),
+    db: Session = Depends(get_db),
+):
+    rooms = db.query(models.ChatRoom).order_by(models.ChatRoom.position, models.ChatRoom.id).all()
+    by_slug = {r.slug: r for r in rooms}
+    unknown = [s for s in data.slugs if s not in by_slug]
+    if unknown:
+        raise HTTPException(status_code=404, detail="Немає кімнат: " + ", ".join(unknown))
+    ordered = [by_slug[s] for s in dict.fromkeys(data.slugs)] + [r for r in rooms if r.slug not in data.slugs]
+    for i, r in enumerate(ordered):
+        r.position = i
+    _log(db, actor, "room_order", "chat_room", 0, ",".join(r.slug for r in ordered))
+    db.commit()
+
+
+@router.patch("/rooms/{slug}", response_model=schemas.ChatRoomOut, dependencies=[Depends(auth.require_owner)])
+def update_room(
+    slug: str,
+    data: schemas.RoomUpdate,
+    actor: models.User = Depends(auth.require_owner),
+    db: Session = Depends(get_db),
+):
+    r = _room_get(db, slug)
+    if data.title is not None:
+        title = " ".join(data.title.split())
+        if not title:
+            raise HTTPException(status_code=422, detail="Назва не може бути порожньою")
+        r.title = title
+    if data.description is not None:
+        r.description = " ".join(data.description.split())
+    if data.icon is not None:
+        r.icon = _check_icon(data.icon)
+    if data.read_only is not None:
+        r.read_only = data.read_only
+    _log(db, actor, "room_update", "chat_room", r.id, slug)
+    db.commit()
+    return _room_out(r)
+
+
+@router.delete("/rooms/{slug}", status_code=204, dependencies=[Depends(auth.require_owner)])
+def delete_room(
+    slug: str,
+    actor: models.User = Depends(auth.require_owner),
+    db: Session = Depends(get_db),
+):
+    r = _room_get(db, slug)
+    others = (db.query(models.ChatRoom).filter(models.ChatRoom.id != r.id)
+              .order_by(models.ChatRoom.position, models.ChatRoom.id).all())
+    if not others:
+        raise HTTPException(status_code=400, detail="Це остання кімната, її не можна видалити")
+    if r.owner_id is not None:      # кімната користувача: повідомлення видаляються разом із нею
+        moved = db.query(models.ChatMessage).filter(models.ChatMessage.room_id == r.id).delete(synchronize_session=False)
+        db.query(models.ChatRoomMember).filter(models.ChatRoomMember.room_id == r.id).delete(synchronize_session=False)
+        _log(db, actor, "room_delete", "chat_room", r.id, f"{slug}; кімнату користувача видалено з повідомленнями: {moved}")
+    else:
+        moved = db.query(models.ChatMessage).filter(models.ChatMessage.room_id == r.id).update({"room_id": others[0].id})
+        _log(db, actor, "room_delete", "chat_room", r.id, f"{slug}; повідомлень перенесено в {others[0].slug}: {moved}")
+    db.delete(r)
+    db.commit()

@@ -11,7 +11,8 @@
 
     const ROLE_LABEL = { owner: 'Власник', moderator: 'Модератор', user: 'Користувач' };
     const KIND_LABEL = { question: 'Питання', answer: 'Відповіді', topic: 'Теми', post: 'Відповіді в темах', chat: 'Чат' };
-    const ACTION_LABEL = { ban: 'Блокування', unban: 'Розблокування', set_role: 'Зміна ролі', delete: 'Видалення' };
+    const ACTION_LABEL = { ban: 'Блокування', unban: 'Розблокування', set_role: 'Зміна ролі', delete: 'Видалення',
+        room_create: 'Кімнату створено', room_update: 'Кімнату змінено', room_delete: 'Кімнату видалено', room_order: 'Порядок кімнат' };
 
     const fmt = ts => ts ? new Date(ts).toLocaleString('uk-UA', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
     const isOwner = () => me && me.role === 'owner';
@@ -43,7 +44,7 @@
 
     function shell() {
         const tabs = [['stats', 'Статистика'], ['users', 'Користувачі'], ['content', 'Контент']];
-        if (isOwner()) tabs.push(['audit', 'Журнал']);
+        if (isOwner()) tabs.push(['rooms', 'Кімнати чату'], ['audit', 'Журнал']);
         root.innerHTML = `
             <div class="adm-head">
                 <h1 class="adm-title">Адмінка</h1>
@@ -68,6 +69,7 @@
         if (name === 'stats') loadStats();
         else if (name === 'users') loadUsers('');
         else if (name === 'content') loadContent('question');
+        else if (name === 'rooms') loadRooms();
         else if (name === 'audit') loadAudit();
     }
 
@@ -203,6 +205,77 @@
         } catch (e) { list.innerHTML = `<div class="adm-muted">${escapeHtml(e.message)}</div>`; }
     }
 
+    // ---------- Кімнати чату (лише власник; те саме, що робив tools.chat_rooms у консолі) ----------
+    let roomList = [];
+    const val = (sel) => (document.querySelector(sel) || {}).value || '';
+
+    function roomCard(r, i, n) {
+        const s = escapeHtml(r.slug);
+        return `
+            <div class="adm-card" data-room-card="${s}">
+                <div class="adm-muted" style="font-size:12px; margin-bottom:6px;">ключ: <b>${s}</b> · <i class="ti ${escapeHtml(r.icon)}"></i></div>
+                <input class="adm-input" data-f="title" value="${escapeHtml(r.title)}" maxlength="60" placeholder="Назва" style="margin-bottom:6px;">
+                <input class="adm-input" data-f="description" value="${escapeHtml(r.description)}" maxlength="200" placeholder="Опис" style="margin-bottom:6px;">
+                <input class="adm-input" data-f="icon" value="${escapeHtml(r.icon)}" maxlength="40" placeholder="Іконка Tabler, напр. ti-car" style="margin-bottom:6px;">
+                <label style="font-size:13px; display:flex; gap:6px; align-items:center; margin-bottom:8px;">
+                    <input type="checkbox" data-f="read_only"${r.read_only ? ' checked' : ''}> Лише читання (пишуть тільки модератори)
+                </label>
+                <div class="adm-actions">
+                    <button type="button" class="btn-ghost adm-btn" data-act="room-save" data-slug="${s}">Зберегти</button>
+                    <button type="button" class="btn-ghost adm-btn" data-act="room-up" data-slug="${s}"${i === 0 ? ' disabled' : ''}>↑</button>
+                    <button type="button" class="btn-ghost adm-btn" data-act="room-down" data-slug="${s}"${i === n - 1 ? ' disabled' : ''}>↓</button>
+                    <button type="button" class="btn-ghost adm-btn adm-danger" data-act="room-del" data-slug="${s}">Видалити</button>
+                </div>
+            </div>`;
+    }
+
+    async function loadRooms() {
+        loading();
+        try {
+            roomList = await api('GET', '/chat/rooms');
+            panel().innerHTML = `
+                <div class="adm-card">
+                    <div style="font-weight:600; margin-bottom:6px;">Нова кімната</div>
+                    <input class="adm-input" id="nrSlug" maxlength="39" placeholder="Ключ латиницею (a-z, 0-9, дефіс), напр. mercedes" style="margin-bottom:6px;">
+                    <input class="adm-input" id="nrTitle" maxlength="60" placeholder="Назва" style="margin-bottom:6px;">
+                    <input class="adm-input" id="nrDesc" maxlength="200" placeholder="Опис (необов'язково)" style="margin-bottom:6px;">
+                    <input class="adm-input" id="nrIcon" maxlength="40" placeholder="Іконка Tabler (необов'язково), напр. ti-car" style="margin-bottom:6px;">
+                    <label style="font-size:13px; display:flex; gap:6px; align-items:center; margin-bottom:8px;"><input type="checkbox" id="nrRo"> Лише читання</label>
+                    <button type="button" class="btn-red adm-btn" data-act="room-add">Додати кімнату</button>
+                </div>
+                ${roomList.map((r, i) => roomCard(r, i, roomList.length)).join('')}`;
+        } catch (e) { failed(e); }
+    }
+
+    async function onRoomAction(act, slug, btn) {
+        if (act === 'room-add') {
+            await api('POST', '/admin/rooms', {
+                slug: val('#nrSlug').trim(), title: val('#nrTitle').trim(), description: val('#nrDesc').trim(),
+                icon: val('#nrIcon').trim() || 'ti-hash', read_only: !!(document.getElementById('nrRo') || {}).checked,
+            });
+            showToast('Кімнату додано');
+        } else if (act === 'room-save') {
+            const card = btn.closest('[data-room-card]');
+            const f = (k) => card.querySelector(`[data-f="${k}"]`);
+            await api('PATCH', `/admin/rooms/${encodeURIComponent(slug)}`, {
+                title: f('title').value.trim(), description: f('description').value.trim(),
+                icon: f('icon').value.trim() || 'ti-hash', read_only: f('read_only').checked,
+            });
+            showToast('Збережено');
+        } else if (act === 'room-up' || act === 'room-down') {
+            const slugs = roomList.map(r => r.slug);
+            const i = slugs.indexOf(slug), j = act === 'room-up' ? i - 1 : i + 1;
+            if (i < 0 || j < 0 || j >= slugs.length) return;
+            [slugs[i], slugs[j]] = [slugs[j], slugs[i]];
+            await api('PUT', '/admin/rooms/order', { slugs });
+        } else if (act === 'room-del') {
+            if (!confirm('Видалити кімнату? Її повідомлення перейдуть у першу кімнату списку.')) return;
+            await api('DELETE', `/admin/rooms/${encodeURIComponent(slug)}`);
+            showToast('Кімнату видалено');
+        }
+        loadRooms();
+    }
+
     // ---------- Журнал ----------
     async function loadAudit() {
         loading();
@@ -222,6 +295,10 @@
         const b = e.target.closest('button[data-act]');
         if (!b) return;
         const act = b.dataset.act, id = parseInt(b.dataset.id, 10);
+        if (act.startsWith('room-')) {
+            try { await onRoomAction(act, b.dataset.slug, b); } catch (err) { showToast(err.message, 'error'); }
+            return;
+        }
         try {
             if (act === 'ban') {
                 const reason = prompt('Причина блокування (необов\'язково):', '');
