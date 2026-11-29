@@ -1,0 +1,7 @@
+backend
+serve.py
+*.bat
+*.md
+wrangler.jsonc
+.assetsignore
+.gitignore
