@@ -32,14 +32,21 @@ def _entry_out(e: models.CarEntry, score: int, mine: int) -> schemas.CarEntryOut
     )
 
 
-def _car_out(car: models.Car, db: Session, me: Optional[models.User]) -> schemas.CarOut:
+def _car_out(car: models.Car, db: Session, me: Optional[models.User], brief: bool = False) -> schemas.CarOut:
+    if brief:   # для списків: без записів і голосів, лише їх кількість (записи несуть важкі фото)
+        return schemas.CarOut(
+            id=car.id, owner=car.owner.name, make=car.make, model=car.model,
+            engine_code=car.engine_code or "", year=car.year, mileage=car.mileage or 0, photo=car.photo or "",
+            created_at=car.created_at, entries_count=len(car.entries), entries=[],
+        )
     entries = sorted(car.entries, key=lambda e: e.timestamp, reverse=True)
     ids = [e.id for e in entries]
     sc = votes.scores(db, "entry", ids)
     mine = votes.my_votes(db, me, "entry", ids)
     return schemas.CarOut(
         id=car.id, owner=car.owner.name, make=car.make, model=car.model,
-        engine_code=car.engine_code or "", year=car.year, mileage=car.mileage or 0, created_at=car.created_at,
+        engine_code=car.engine_code or "", year=car.year, mileage=car.mileage or 0, photo=car.photo or "",
+        created_at=car.created_at, entries_count=len(entries),
         entries=[_entry_out(e, sc.get(e.id, 0), mine.get(e.id, 0)) for e in entries],
     )
 
@@ -61,6 +68,7 @@ def list_cars(
     owner: Optional[str] = None,
     limit: int = Query(30, ge=1, le=100),
     offset: int = Query(0, ge=0),
+    brief: bool = Query(False, description="без записів (швидко): лише лічильник entries_count"),
     db: Session = Depends(get_db),
     me: Optional[models.User] = Depends(auth.get_current_user_optional),
 ):
@@ -68,7 +76,7 @@ def list_cars(
     if owner:
         q = q.join(models.User, models.User.id == models.Car.owner_id).filter(models.User.name == owner)
     cars = q.order_by(models.Car.created_at.desc()).offset(offset).limit(limit).all()
-    return [_car_out(c, db, me) for c in cars]
+    return [_car_out(c, db, me, brief) for c in cars]
 
 
 @router.post("", response_model=schemas.CarOut, status_code=201, dependencies=[Depends(car_limiter)])
@@ -80,6 +88,7 @@ def create_car(
     car = models.Car(
         owner_id=current_user.id, make=data.make.strip(), model=data.model.strip(),
         engine_code=(data.engine_code or "").strip(), year=data.year, mileage=data.mileage or 0,
+        photo=data.photo or "",
     )
     db.add(car)
     db.commit()
