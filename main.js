@@ -334,6 +334,7 @@ function renderQuestions() {
                         <div class="q-meta">${escapeHtml(q.author)} · ${timeAgo(q.timestamp)} · ${q.views || 0} переглядів</div>
                         <div class="q-tags">${q.category ? `<span class="tag">${escapeHtml(q.category)}</span>` : ''}</div>
                     </div>
+                    <div class="q-bm">${bmBtn('question', q.id)}</div>
                 </div>
                 <div class="q-footer">
                     <span class="q-stat"><i class="ti ti-message-circle"></i> ${q.answers_count || 0} відповідей</span>
@@ -343,7 +344,6 @@ function renderQuestions() {
                     </span>
                     <span class="q-stat"><i class="ti ti-eye"></i> ${q.views || 0}</span>
                     ${badge}
-                    ${bmBtn('question', q.id)}
                 </div>
             </div>
         `;
@@ -679,13 +679,13 @@ function updateAuthUI() {
                 <a href="profile.html" class="profile-dropdown-item">
                     <i class="ti ti-user-circle"></i> Мій профіль
                 </a>
-                <a href="profile.html?tab=questions" class="profile-dropdown-item">
+                <a href="profile.html?tab=questions" class="profile-dropdown-item" data-mine="questions">
                     <i class="ti ti-help-circle"></i> Мої питання
                 </a>
-                <a href="profile.html?tab=answers" class="profile-dropdown-item">
+                <a href="profile.html?tab=answers" class="profile-dropdown-item" data-mine="answers">
                     <i class="ti ti-message-circle"></i> Мої відповіді
                 </a>
-                <a href="profile.html?tab=topics" class="profile-dropdown-item">
+                <a href="profile.html?tab=topics" class="profile-dropdown-item" data-mine="topics">
                     <i class="ti ti-messages"></i> Мої теми
                 </a>
                 <a href="friends.html" class="profile-dropdown-item">
@@ -1228,3 +1228,85 @@ document.addEventListener('DOMContentLoaded', () => {
         raf = requestAnimationFrame(() => { raf = 0; refreshBookmarkButtons(); applyFriendBadge(); });
     }).observe(document.body, { childList: true, subtree: true });
 });
+
+
+// ====================== «Мої питання / відповіді / теми» у висувній шторці (без переходу на профіль) ======================
+(function () {
+    const TITLES = { questions: 'Мої питання', answers: 'Мої відповіді', topics: 'Мої теми' };
+    const TOTAL_KEY = { questions: 'questions', answers: 'answers', topics: 'topics' };
+
+    function ensureStyles() {
+        if (document.getElementById('mineDrawerCss')) return;
+        const s = document.createElement('style');
+        s.id = 'mineDrawerCss';
+        s.textContent = `
+            .mine-ov { position: fixed; inset: 0; z-index: 2600; background: rgba(0,0,0,.4); display: flex; justify-content: flex-end; }
+            .mine-drawer { background: var(--bg-card); color: var(--text); width: min(420px, 100%); height: 100%; display: flex; flex-direction: column; box-shadow: -8px 0 30px rgba(0,0,0,.25); }
+            .mine-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 16px; border-bottom: 1px solid var(--border); font-weight: 700; font-size: 16px; }
+            .mine-close { border: none; background: transparent; color: var(--text-hint); font-size: 22px; cursor: pointer; min-width: 36px; min-height: 36px; }
+            .mine-body { flex: 1; overflow-y: auto; padding: 10px 14px 20px; }
+            .mine-item { display: block; padding: 10px 0; border-bottom: 1px solid var(--border); color: inherit; text-decoration: none; }
+            .mine-item:hover .mine-title { color: var(--red); }
+            .mine-title { font-weight: 600; font-size: 14px; line-height: 1.4; word-break: break-word; }
+            .mine-meta { font-size: 12px; color: var(--text-hint); margin-top: 3px; }
+            .mine-text { font-size: 13px; line-height: 1.5; margin-top: 3px; white-space: pre-line; word-break: break-word; }
+            .mine-empty, .mine-note { color: var(--text-hint); font-size: 13px; padding: 24px 0; text-align: center; }
+            .mine-note { padding: 12px 0 0; }
+            @media (max-width: 600px) { .mine-ov { align-items: flex-end; } .mine-drawer { width: 100%; height: 82%; border-radius: 16px 16px 0 0; box-shadow: 0 -8px 30px rgba(0,0,0,.25); } }
+        `;
+        document.head.appendChild(s);
+    }
+
+    function itemHtml(kind, it) {
+        if (kind === 'questions') {
+            return `<a class="mine-item" href="question.html?id=${it.id}"><div class="mine-title">${escapeHtml(it.title)}</div>` +
+                `<div class="mine-meta">${timeAgo(it.timestamp)} · ${it.answers_count || 0} відповідей · ${it.solved ? 'вирішено' : 'шукаємо рішення'}</div></a>`;
+        }
+        if (kind === 'answers') {
+            const txt = (it.text || '').slice(0, 180) + ((it.text || '').length > 180 ? '…' : '');
+            return `<a class="mine-item" href="question.html?id=${it.question_id}"><div class="mine-title">${escapeHtml(it.question_title || 'Питання')}</div>` +
+                `<div class="mine-text">${escapeHtml(txt)}</div><div class="mine-meta">${timeAgo(it.timestamp)}</div></a>`;
+        }
+        return `<a class="mine-item" href="topic.html?id=${it.id}"><div class="mine-title">${it.pinned ? '📌 ' : ''}${escapeHtml(it.title)}</div>` +
+            `<div class="mine-meta">${escapeHtml(it.category || '')} · ${timeAgo(it.timestamp)} · ${it.posts_count || 0} відповідей</div></a>`;
+    }
+
+    async function openMine(kind) {
+        if (!appState.isLoggedIn || !appState.currentUser) { window.location.href = 'profile.html?tab=' + kind; return; }
+        ensureStyles();
+        const old = document.getElementById('mineDrawer');
+        if (old) old.remove();
+        const ov = document.createElement('div');
+        ov.className = 'mine-ov';
+        ov.id = 'mineDrawer';
+        ov.innerHTML = `<div class="mine-drawer" role="dialog" aria-modal="true" aria-label="${TITLES[kind]}">
+            <div class="mine-head"><span>${TITLES[kind]}</span><button type="button" class="mine-close" aria-label="Закрити">&times;</button></div>
+            <div class="mine-body"><div class="mine-empty">Завантаження...</div></div></div>`;
+        const close = () => { ov.remove(); document.removeEventListener('keydown', onKey); };
+        const onKey = (e) => { if (e.key === 'Escape') close(); };
+        ov.addEventListener('mousedown', (e) => { if (e.target === ov) close(); });
+        ov.querySelector('.mine-close').addEventListener('click', close);
+        document.addEventListener('keydown', onKey);
+        document.body.appendChild(ov);
+        const body = ov.querySelector('.mine-body');
+        try {
+            const p = await api('GET', `/users/${encodeURIComponent(appState.currentUser)}/profile`);
+            const items = p[kind] || [];
+            const total = (p.stats && p.stats[TOTAL_KEY[kind]]) || items.length;
+            if (!items.length) { body.innerHTML = '<div class="mine-empty">Тут поки порожньо.</div>'; return; }
+            body.innerHTML = items.map(it => itemHtml(kind, it)).join('') +
+                (total > items.length ? `<div class="mine-note">Показано ${items.length} із ${total}. <a href="profile.html?tab=${kind}">Відкрити весь список у профілі</a></div>` : '');
+        } catch (e) {
+            body.innerHTML = `<div class="mine-empty">${escapeHtml(e.message || 'Не вдалося завантажити')}</div>`;
+        }
+    }
+
+    // делегований клік: працює і для меню, яке перемальовується при вході/виході
+    document.addEventListener('click', (e) => {
+        const a = e.target.closest && e.target.closest('a[data-mine]');
+        if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1) return;
+        e.preventDefault();
+        const dd = a.closest('.profile-dropdown'); if (dd) dd.classList.remove('open', 'show', 'active');
+        openMine(a.dataset.mine);
+    });
+})();
