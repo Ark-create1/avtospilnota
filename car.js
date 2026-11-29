@@ -207,8 +207,9 @@ function renderCarHeader(car) {
     const bg = document.getElementById('carHeroBg');
     if (bg) {
         const withCover = (car.entries || []).find(e => isSafeImageUrl(e.cover));
-        bg.innerHTML = withCover
-            ? `<img src="${escapeHtml(withCover.cover)}" alt="" onerror="this.remove()">`
+        const heroSrc = isSafeImageUrl(car.photo) ? car.photo : (withCover ? withCover.cover : '');
+        bg.innerHTML = heroSrc
+            ? `<img src="${escapeHtml(heroSrc)}" alt="" onerror="this.remove()">`
             : '';
     }
 
@@ -219,7 +220,7 @@ function renderCarHeader(car) {
     if (car.year) chips.push(`<span class="hero-chip">${escapeHtml(String(car.year))}</span>`);
     if (car.engine_code) chips.push(`<span class="hero-chip mono">${escapeHtml(car.engine_code)}</span>`);
     if (car.mileage) chips.push(`<span class="hero-chip">${escapeHtml(car.mileage.toLocaleString('uk-UA'))} км</span>`);
-    document.getElementById('carChips').innerHTML = chips.join('');
+    document.getElementById('carChips').innerHTML = chips.join('') + bmBtn('car', car.id, { label: true });
 
     document.getElementById('carMeta').innerHTML =
         `Власник: <a href="profile.html?user=${encodeURIComponent(car.owner)}">${escapeHtml(car.owner)}</a>` +
@@ -289,6 +290,7 @@ function renderEntries(entries) {
                     <div class="entry-head">
                         <span class="type-badge type-${type}"><i class="ti ${info.icon}"></i> ${info.label}</span>
                         <span class="entry-time">${timeAgo(e.timestamp)}</span>
+                        ${bmBtn('entry', e.id)}
                     </div>
                     <h3 class="entry-title">${escapeHtml(e.title)}</h3>
                     ${e.text ? `<div class="entry-text">${escapeHtml(e.text)}</div>` : ''}

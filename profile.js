@@ -158,6 +158,7 @@ function renderProfile() {
     renderQuestionsTab(profile.questions, st.questions);
     renderAnswersTab(profile.answers, st.answers);
     renderTopicsTab(profile.topics, st.topics);
+    renderAdminCard();
 }
 
 function switchTab(tab) {
@@ -179,6 +180,47 @@ function truncatedNote(total, shown) {
     return total > shown
         ? `<div class="profile-empty" style="grid-column:1/-1;">Показано останні ${shown} із ${total}</div>`
         : '';
+}
+
+// Картка персоналу: видна тільки на власному профілі власника чи модератора. Роль може прийти пізніше за профіль,
+// тому картка малюється й після події autospilnota:auth.
+document.addEventListener('autospilnota:auth', () => renderAdminCard());
+
+async function renderAdminCard() {
+    const old = document.getElementById('profileAdminCard');
+    if (old) old.remove();
+    const staff = appState.role === 'owner' || appState.role === 'moderator';
+    const anchor = document.getElementById('profileBio');
+    if (typeof profile === 'undefined' || !profile || !isOwn || !staff || !anchor) return;
+
+    const box = document.createElement('div');
+    box.id = 'profileAdminCard';
+    box.style.cssText = 'margin-top:14px; padding:12px 14px; border:1px solid var(--border); border-left:4px solid var(--red); border-radius:12px; background:var(--bg-card);';
+    box.innerHTML = '<div style="font-size:12px; color:var(--text-hint);">Панель адміністратора · завантаження…</div>';
+    anchor.insertAdjacentElement('afterend', box);
+    try {
+        const [s, d] = await Promise.all([api('GET', '/admin/stats'), api('GET', '/admin/stats/daily?days=2')]);
+        const cell = (label, main, sub) => `
+            <div>
+                <div style="font-size:11px; color:var(--text-hint);">${label}</div>
+                <div style="font-size:20px; font-weight:700; line-height:1.2;">${main}</div>
+                <div style="font-size:11px; color:var(--text-hint);">${sub}</div>
+            </div>`;
+        const roleLabel = appState.role === 'owner' ? 'Власник' : 'Модератор';
+        box.innerHTML = `
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px;">
+                <b style="font-size:14px;"><i class="ti ti-shield-lock"></i> ${roleLabel}</b>
+                <a href="admin.html" class="btn-red" style="font-size:12px; padding:6px 12px; text-decoration:none; white-space:nowrap;">Адмін-панель</a>
+            </div>
+            <div style="display:grid; grid-template-columns:repeat(2, 1fr); gap:10px 14px;">
+                ${cell('Користувачі', s.users_total, `+${s.users_24h} за добу`)}
+                ${cell('Питання', s.questions_total, `+${s.questions_24h} за добу · без відповіді ${s.questions_unanswered}`)}
+                ${cell('Відповіді', s.answers_total, `+${s.answers_24h} за добу`)}
+                ${cell('Активні автори', d.active_24h, `за 7 днів ${d.active_7d}`)}
+            </div>`;
+    } catch (e) {
+        box.remove();
+    }
 }
 
 function renderGarageTab(cars, total) {

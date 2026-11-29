@@ -42,7 +42,7 @@ body {
   height: 56px;
   position: sticky;
   top: 0;
-  z-index: 100;
+  z-index: 1900; /* вище за панелі Leaflet (до 1000), але нижче за модальні вікна (2000) */
   overflow: hidden;
 }
 
@@ -157,7 +157,7 @@ body {
   transition: all 0.15s;
 }
 
-.btn-red:hover { background: var(--red-dark); }
+.btn-red:hover { background: var(--red-deep, #A32D2D); }
 
 /* ── LAYOUT ── */
 .layout {
@@ -263,7 +263,7 @@ body {
 
 .filter-btn.active, .filter-btn:hover {
   background: var(--text);
-  color: #fff;
+  color: var(--on-text);
   border-color: var(--text);
 }
 
@@ -474,6 +474,10 @@ body {
 
 .online-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
 
+/* Вузька панель чату (екран ~900-1100px): заголовок і лічильник не переносяться на кілька рядків */
+.chat-head { white-space: nowrap; min-width: 0; }
+.chat-head .online-count { white-space: nowrap; flex-shrink: 0; }
+
 .chat-msgs { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; scroll-behavior: smooth; }
 
 .chat-msgs::-webkit-scrollbar { width: 4px; }
@@ -545,7 +549,7 @@ body {
   transition: background 0.15s;
 }
 
-.chat-send:hover { background: var(--red-dark); }
+.chat-send:hover { background: var(--red-deep, #A32D2D); }
 
 /* ── STATS BAR ── */
 .stats-bar {
@@ -832,7 +836,7 @@ body {
   border: 1.5px solid var(--border);
   border-radius: 10px;
   font-size: 15px;
-  background: #fafafa;
+  background: var(--bg);
   transition: all 0.2s;
 }
 
@@ -1112,7 +1116,7 @@ body {
   z-index: 300;
 }
 
-.chat-fab:hover { background: var(--red-dark); }
+.chat-fab:hover { background: var(--red-deep, #A32D2D); }
 
 .chat-fab-badge {
   position: absolute;
@@ -1227,3 +1231,76 @@ body {
   .site-footer { padding-bottom: calc(18px + 58px + env(safe-area-inset-bottom, 0px)); }
 }
 @media (max-width: 480px) { .site-footer-inner { grid-template-columns: 1fr; } }
+
+/* ====================== ЗБЕРЕЖЕНЕ: кнопка-закладка ====================== */
+.bm-btn {
+  display: inline-flex; align-items: center; gap: 5px; border: none; background: none; cursor: pointer;
+  color: var(--text-hint); font: inherit; font-size: 13px; line-height: 1; padding: 6px 8px; border-radius: 8px;
+  flex-shrink: 0; transition: background .15s, color .15s;
+}
+.bm-btn i { font-size: 18px; }
+.bm-btn:hover { background: var(--red-light); color: var(--red); }
+.bm-btn.active { color: var(--red); }
+.q-footer .bm-btn, .work-post-foot .bm-btn, .entry-head .bm-btn { margin-left: auto; }
+.hero-meta .bm-btn { color: #fff; margin-left: auto; }
+.hero-meta .bm-btn:hover { background: rgba(255,255,255,0.18); color: #fff; }
+.q-tags .bm-btn, #topicTags .bm-btn { margin-left: auto; }
+.car-hero-chips .bm-btn { color: #fff; background: rgba(255,255,255,0.16); }
+.car-hero-chips .bm-btn:hover { background: rgba(255,255,255,0.3); color: #fff; }
+.mp-actions .bm-btn { flex: 0 0 auto; border: 1px solid var(--border); padding: 9px 12px; border-radius: 10px; }
+
+/* ====================== ЛИПКИЙ ФУТЕР ====================== */
+/* На коротких сторінках і великих моніторах (1920x1080) футер притискається донизу, а не висить посередині */
+body { min-height: 100vh; display: flex; flex-direction: column; }
+body > .header { flex-shrink: 0; }   /* без цього шапка (overflow:hidden) стискалася до 0 висоти, бо body має фіксовану висоту */
+body > .layout { flex: 1 0 auto; width: 100%; }   /* без width центрована колонка (margin:0 auto) стискалася до ширини змісту */
+body > .site-footer { margin-top: auto; flex-shrink: 0; }
+
+/* ====================== ТЕМНА ТЕМА ====================== */
+/* Увімкнення: <html data-theme="dark"> (ставить ранній скрипт у <head> і кнопка в шапці; вибір зберігається в localStorage) */
+:root { --on-text: #fff; --red-deep: #A32D2D; --skeleton-hi: #eceae4; }
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #121214;
+  --bg-card: #1b1b1e;
+  --bg-side: #0c0c0d;
+  --text: #ecebe8;
+  --text-muted: #b2b0ab;
+  --text-hint: #8a8884;
+  --on-text: #121214;
+  --border: rgba(255, 255, 255, 0.10);
+  --border-strong: rgba(255, 255, 255, 0.22);
+  --red-light: rgba(226, 75, 74, 0.18);
+  --red-dark: #ff9b99;       /* як колір тексту на темному фоні; для фонів є --red-deep */
+  --green: #86bb43;
+  --green-light: rgba(134, 187, 67, 0.16);
+  --amber: #e8aa52;
+  --amber-light: rgba(232, 170, 82, 0.16);
+  --blue: #5aa7ee;
+  --blue-light: rgba(90, 167, 238, 0.16);
+  --skeleton-hi: #2a2a2e;
+}
+
+/* Перемикач теми в шапці */
+.theme-btn { min-width: 40px; display: inline-flex; align-items: center; justify-content: center; }
+.theme-btn i { font-size: 18px; }
+
+/* Місця, де кольори були зашиті й не підтягуються зі змінних */
+:root[data-theme="dark"] .header { border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+:root[data-theme="dark"] .toast { background: #2b2b30; border: 1px solid rgba(255, 255, 255, 0.12); }
+:root[data-theme="dark"] .toast.error { background: var(--red-deep); }
+:root[data-theme="dark"] .adm-badge.owner, :root[data-theme="dark"] .adm-badge.banned { background: rgba(226,75,74,0.16); color: #ff9b99; border-color: rgba(226,75,74,0.35); }
+:root[data-theme="dark"] .adm-badge.moderator { background: rgba(90,167,238,0.16); color: #7db9f2; border-color: rgba(90,167,238,0.35); }
+:root[data-theme="dark"] .modal { background: rgba(0, 0, 0, 0.65); }
+:root[data-theme="dark"] img { filter: brightness(0.92); }
+:root[data-theme="dark"] .logo-icon img, :root[data-theme="dark"] .avatar img { filter: none; }
+/* Карта: тайли світлі, у темній темі інвертуємо лише полотно карти (маркери й картка не чіпаються) */
+:root[data-theme="dark"] #mastersMap canvas { filter: invert(0.92) hue-rotate(180deg) brightness(0.95) contrast(0.95); }
+:root[data-theme="dark"] .leaflet-control-zoom a { background: var(--bg-card); color: var(--text); border-color: var(--border); }
+
+/* Лічильник запитів у друзі в меню профілю */
+.friends-badge {
+  margin-left: auto; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--red); color: #fff;
+  font-size: 11px; font-weight: 700; align-items: center; justify-content: center; box-sizing: border-box;
+}

@@ -54,6 +54,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const saveCarBtn = document.getElementById('saveCarBtn');
     if (saveCarBtn) saveCarBtn.addEventListener('click', saveCar);
+    initCarPhoto();
+
+    const myCarsBox = document.getElementById('myCars');
+    if (myCarsBox) myCarsBox.addEventListener('click', (e) => {
+        if (e.target.closest('[data-action="add-car"]')) handleAddCarClick();
+    });
 
     // Сортування / топ за період
     const sortContainer = document.getElementById('sortFilters');
@@ -103,9 +109,10 @@ document.addEventListener('DOMContentLoaded', () => {
     let authTimer = null;
     document.addEventListener('autospilnota:auth', () => {
         clearTimeout(authTimer);
-        authTimer = setTimeout(() => { loadBuildOfWeek(); loadFeed(true); }, 50);
+        authTimer = setTimeout(() => { loadBuildOfWeek(); loadFeed(true); loadMyCars(); }, 50);
     });
 
+    loadMyCars();
     loadStats();
     loadTags();
     loadBuildOfWeek();
@@ -214,6 +221,66 @@ function closeCarModal() {
             const el = document.getElementById(id);
             if (el) el.value = '';
         });
+        setCarPhoto('');
+    }
+}
+
+// ----- фото авто у формі: стискаємо в браузері до 1200px, як і фото на форумі -----
+let pendingCarPhoto = '';
+
+function setCarPhoto(dataUrl) {
+    pendingCarPhoto = dataUrl || '';
+    const prev = document.getElementById('carPhotoPreview');
+    const btn = document.getElementById('carPhotoBtn');
+    const input = document.getElementById('carPhotoFile');
+    if (input && !dataUrl) input.value = '';
+    if (!prev || !btn) return;
+    if (dataUrl) {
+        prev.innerHTML = `<img src="${escapeHtml(dataUrl)}" alt="Фото авто"><button type="button" class="car-photo-clear" id="carPhotoClear" aria-label="Прибрати фото">&times;</button>`;
+        prev.style.display = 'block';
+        btn.style.display = 'none';
+        document.getElementById('carPhotoClear').addEventListener('click', () => setCarPhoto(''));
+    } else {
+        prev.innerHTML = '';
+        prev.style.display = 'none';
+        btn.style.display = 'flex';
+    }
+}
+
+function initCarPhoto() {
+    const btn = document.getElementById('carPhotoBtn');
+    const input = document.getElementById('carPhotoFile');
+    if (!btn || !input) return;
+    btn.addEventListener('click', () => input.click());
+    input.addEventListener('change', async () => {
+        const file = input.files && input.files[0];
+        if (!file) return;
+        if (!file.type.startsWith('image/')) return showToast('Оберіть зображення', 'error');
+        try {
+            setCarPhoto(await resizeImageFile(file, 1200, 0.72));
+        } catch (e) {
+            showToast('Не вдалося обробити фото', 'error');
+        }
+    });
+}
+
+// ----- «Мої авто»: щоб щойно додане авто було видно, навіть якщо в нього ще немає записів у стрічці -----
+async function loadMyCars() {
+    const box = document.getElementById('myCars');
+    if (!box) return;
+    if (!appState.isLoggedIn || !appState.currentUser) { box.innerHTML = ''; return; }
+    try {
+        const cars = await api('GET', `/cars?owner=${encodeURIComponent(appState.currentUser)}&brief=true&limit=20`);
+        const card = (c) => {
+            const img = c.photo && /^(https?:\/\/|data:image\/)/i.test(c.photo)
+                ? `<img src="${escapeHtml(c.photo)}" alt="" loading="lazy" onerror="this.remove()">` : '<i class="ti ti-car"></i>';
+            const sub = [c.year, c.entries_count ? `записів: ${c.entries_count}` : 'без записів'].filter(Boolean).join(' · ');
+            return `<a class="my-car" href="car.html?id=${c.id}"><div class="mc-img">${img}</div><b>${escapeHtml(c.make)} ${escapeHtml(c.model)}</b><span>${escapeHtml(sub)}</span></a>`;
+        };
+        box.innerHTML = `<div class="my-cars-head">Мої авто</div><div class="my-cars">${cars.map(card).join('')}` +
+            `<button type="button" class="my-car add" data-action="add-car"><i class="ti ti-plus"></i><b>Додати авто</b></button></div>`;
+    } catch (e) {
+        box.innerHTML = '';
     }
 }
 
@@ -229,7 +296,7 @@ async function saveCar() {
     const btn = document.getElementById('saveCarBtn');
     btn.disabled = true;
     try {
-        const car = await api('POST', '/cars', { make, model, engine_code: engineCode, year, mileage });
+        const car = await api('POST', '/cars', { make, model, engine_code: engineCode, year, mileage, photo: pendingCarPhoto });
         closeCarModal();
         window.location.href = `car.html?id=${car.id}`;
     } catch (e) {
@@ -406,7 +473,7 @@ function heroHtml(p) {
                     <span class="type-badge type-${p.type}"><i class="ti ${typeInfo.icon}"></i> ${typeInfo.label}</span>
                     <span class="hero-car">${escapeHtml(p.carName)}</span>
                     ${p.engineCode ? `<span class="engine-chip">${escapeHtml(p.engineCode)}</span>` : ''}
-                    <a href="profile.html?user=${encodeURIComponent(p.owner)}" class="hero-author">${escapeHtml(p.owner)}</a>
+                    <a href="profile.html?user=${encodeURIComponent(p.owner)}" class="hero-author">${escapeHtml(p.owner)}</a>${bmBtn('entry', p.id)}
                 </div>
             </div>
         </article>
@@ -441,6 +508,7 @@ function cardHtml(p) {
                         <span class="author-name">${escapeHtml(p.owner)}</span>
                         <span class="work-post-date">· ${timeAgo(p.timestamp)}</span>
                     </a>
+                    ${bmBtn('entry', p.id)}
                 </div>
             </div>
         </article>

@@ -76,10 +76,30 @@
     function failed(e) { panel().innerHTML = `<div class="adm-card adm-muted">${escapeHtml(e.message || 'Помилка')}</div>`; }
 
     // ---------- Статистика ----------
+    // Стовпчикова діаграма на SVG без бібліотек: кожен стовпчик це один день, підказка (title) показує дату й число.
+    function dailyCard(title, rows, key) {
+        const vals = rows.map(r => r[key]);
+        const total = vals.reduce((a, b) => a + b, 0);
+        const max = Math.max(1, ...vals);
+        const W = 280, H = 56, gap = 3, bw = (W - gap * (vals.length - 1)) / vals.length;
+        const bars = vals.map((v, i) => {
+            const h = Math.max(v ? 3 : 1, Math.round((v / max) * (H - 4)));
+            return `<rect x="${(i * (bw + gap)).toFixed(1)}" y="${H - h}" width="${bw.toFixed(1)}" height="${h}" rx="2" fill="${v ? 'var(--red)' : 'var(--border)'}"><title>${rows[i].date}: ${v}</title></rect>`;
+        }).join('');
+        const fmt = (iso) => iso.slice(8, 10) + '.' + iso.slice(5, 7);
+        return `
+            <div class="adm-card">
+                <div class="adm-muted" style="font-size:12px;">${title}</div>
+                <div class="adm-num">${total}</div>
+                <svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="${title}: ${total} за період">${bars}</svg>
+                <div class="adm-muted" style="font-size:11px; display:flex; justify-content:space-between; margin-top:2px;"><span>${fmt(rows[0].date)}</span><span>${fmt(rows[rows.length - 1].date)}</span></div>
+            </div>`;
+    }
+
     async function loadStats() {
         loading();
         try {
-            const s = await api('GET', '/admin/stats');
+            const [s, d] = await Promise.all([api('GET', '/admin/stats'), api('GET', '/admin/stats/daily?days=14')]);
             const card = (title, main, rows) => `
                 <div class="adm-card">
                     <div class="adm-muted" style="font-size:12px;">${title}</div>
@@ -97,6 +117,15 @@
                     ${card('Теми форуму', s.topics_total, [`+${s.topics_24h} за добу`, `повідомлень ${s.posts_total}`])}
                     ${card('Чат', s.chat_total, [`+${s.chat_24h} за добу`])}
                     ${card('Гараж', s.cars_total, [`записів ${s.entries_total}`, `СТО на мапі ${s.masters_total}`])}
+                    ${card('Активні автори', d.active_24h, [`за добу`, `за 7 днів ${d.active_7d}`])}
+                </div>
+                <div class="adm-muted" style="font-size:12px; margin:14px 0 6px;">Динаміка за 14 днів (дні за UTC, остання колонка це сьогодні)</div>
+                <div class="adm-grid">
+                    ${dailyCard('Нові користувачі', d.days, 'users')}
+                    ${dailyCard('Нові питання', d.days, 'questions')}
+                    ${dailyCard('Нові відповіді', d.days, 'answers')}
+                    ${dailyCard('Нові теми', d.days, 'topics')}
+                    ${dailyCard('Повідомлень у чаті', d.days, 'chat')}
                 </div>
                 <div class="adm-card" style="margin-top:12px;">
                     <div class="adm-muted" style="font-size:12px; margin-bottom:6px;">Популярні категорії питань</div>

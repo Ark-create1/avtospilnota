@@ -103,6 +103,8 @@ function renderQuestion(q) {
     document.getElementById('qTags').innerHTML = q.category
         ? `<span class="tag">${escapeHtml(q.category)}</span>`
         : '';
+    // Закладка у верхньому правому куті картки, навпроти заголовка питання
+    document.getElementById('qBookmark').innerHTML = bmBtn('question', q.id);
 }
 
 // Бейдж «Вирішено» і кнопка для автора
@@ -145,8 +147,9 @@ function renderQuestionAnswers(answers) {
             <div class="q-top">
                 <div class="avatar av-${['blue','green','amber','red'][i % 4]}">${escapeHtml(getInitials(a.author))}</div>
                 <div class="q-body">
-                    <div class="q-meta" style="margin-bottom:6px;">
-                        <a href="profile.html?user=${encodeURIComponent(a.author)}" style="color:inherit;">${escapeHtml(a.author)}</a> · ${timeAgo(a.timestamp)}
+                    <div class="q-meta" style="margin-bottom:6px; display:flex; align-items:center; gap:4px;">
+                        <span><a href="profile.html?user=${encodeURIComponent(a.author)}" style="color:inherit;">${escapeHtml(a.author)}</a> · ${timeAgo(a.timestamp)}</span>
+                        <span style="margin-left:auto;">${bmBtn('answer', a.id)}</span>
                     </div>
                     <div style="font-size:14px; line-height:1.6; white-space:pre-line; word-break:break-word;">${escapeHtml(a.text)}</div>
                 </div>

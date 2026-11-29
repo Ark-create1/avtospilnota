@@ -10,7 +10,9 @@ const appState = {
 // ====================== API: зв'язок із бекендом ======================
 // Адреса бекенду. Змініть тут (наприклад, на https://api.ваш-домен.com) або задайте
 // window.AUTOSPILNOTA_API / localStorage 'autospilnota_api'.
-const API_BASE = (window.AUTOSPILNOTA_API || localStorage.getItem('autospilnota_api') || 'https://avtospilnota-production.up.railway.app/').replace(/\/$/, '');
+// Локально (127.0.0.1/localhost/file://) іде напряму на бекенд, на будь-якій іншій адресі (телефон по Wi-Fi, тунель) через проксі /api на тому ж хості.
+const _isLocalHost = ['127.0.0.1', 'localhost', ''].includes(location.hostname);
+const API_BASE = (window.AUTOSPILNOTA_API || localStorage.getItem('autospilnota_api') || (location.protocol.startsWith('http') && !_isLocalHost ? location.origin + '/api' : 'http://127.0.0.1:8000')).replace(/\/$/, '');
 const TOKEN_KEY = 'autospilnota_token';
 // Межа «мобільного» режиму в пікселях. Має збігатися з @media (max-width: 900px) у style.css.
 const MOBILE_MAX = 900;
@@ -113,7 +115,7 @@ function showToast(text, type) {
             @media (max-width: 900px) { .toast-box { bottom: 76px; } }
             .toast { background: #1a1a1a; color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 13.5px; line-height: 1.4;
                 box-shadow: 0 6px 24px rgba(0,0,0,0.25); font-family: 'Manrope', sans-serif; animation: toastIn 0.2s ease; }
-            .toast.error { background: var(--red-dark, #A32D2D); }
+            .toast.error { background: var(--red-deep, #A32D2D); }
             @keyframes toastIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
         `;
         document.head.appendChild(st);
@@ -342,6 +344,7 @@ function renderQuestions() {
                     </span>
                     <span class="q-stat"><i class="ti ti-eye"></i> ${q.views || 0}</span>
                     ${badge}
+                    ${bmBtn('question', q.id)}
                 </div>
             </div>
         `;
@@ -686,7 +689,13 @@ function updateAuthUI() {
                 <a href="profile.html?tab=topics" class="profile-dropdown-item">
                     <i class="ti ti-messages"></i> Мої теми
                 </a>
-                <a href="profile.html?tab=settings" class="profile-dropdown-item">
+                <a href="friends.html" class="profile-dropdown-item">
+                <i class="ti ti-users"></i> Друзі <span class="friends-badge" style="display:none;"></span>
+            </a>
+                <a href="saved.html" class="profile-dropdown-item">
+                <i class="ti ti-bookmark"></i> Збережене
+            </a>
+            <a href="profile.html?tab=settings" class="profile-dropdown-item">
                     <i class="ti ti-settings"></i> Налаштування
                 </a>
                 ${(appState.role === 'owner' || appState.role === 'moderator')
@@ -797,7 +806,7 @@ document.addEventListener('DOMContentLoaded', () => {
             st.id = 'questionsStateStyles';
             st.textContent = `
                 .q-skeleton { height: 120px; border-radius: 14px; border: 1px solid var(--border); margin-bottom: 10px;
-                    background: linear-gradient(90deg, var(--bg-card) 25%, #eceae4 50%, var(--bg-card) 75%);
+                    background: linear-gradient(90deg, var(--bg-card) 25%, var(--skeleton-hi, #eceae4) 50%, var(--bg-card) 75%);
                     background-size: 200% 100%; animation: qShimmer 1.3s infinite linear; }
                 @keyframes qShimmer { to { background-position: -200% 0; } }
                 .btn-more-q { background: var(--bg-card); border: 1px solid var(--border-strong); border-radius: 20px; padding: 10px 26px;
@@ -1022,3 +1031,201 @@ document.addEventListener('DOMContentLoaded', () => {
     sc.src = 'chat.js';
     document.body.appendChild(sc);
 })();
+
+
+// ====================== ТЕМА (світла / темна) ======================
+// Початковий стан ставить скрипт у <head> кожної сторінки (щоб не було спалаху); тут лише кнопка й збереження вибору.
+const THEME_KEY = 'autospilnota_theme';
+
+function currentTheme() {
+    return document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+}
+
+function applyTheme(theme, remember) {
+    if (theme === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+    else document.documentElement.removeAttribute('data-theme');
+    if (remember) { try { localStorage.setItem(THEME_KEY, theme); } catch (e) { /* ignore */ } }
+    refreshThemeButton();
+    document.dispatchEvent(new CustomEvent('autospilnota:theme', { detail: { theme } }));
+}
+
+function refreshThemeButton() {
+    const btn = document.getElementById('themeBtn');
+    if (!btn) return;
+    const dark = currentTheme() === 'dark';
+    const hint = dark ? 'Увімкнути світлу тему' : 'Увімкнути темну тему';
+    btn.title = hint;
+    btn.setAttribute('aria-label', hint);
+    btn.setAttribute('aria-pressed', String(dark));
+    btn.innerHTML = `<i class="ti ${dark ? 'ti-sun' : 'ti-moon'}"></i>`;
+}
+
+function initThemeToggle() {
+    const actions = document.querySelector('.header-actions');
+    if (actions && !document.getElementById('themeBtn')) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = 'themeBtn';
+        btn.className = 'btn-ghost theme-btn';
+        btn.addEventListener('click', () => applyTheme(currentTheme() === 'dark' ? 'light' : 'dark', true));
+        actions.insertBefore(btn, actions.firstChild);
+    }
+    refreshThemeButton();
+    // Поки користувач сам не вибрав тему, іде за системним налаштуванням
+    if (window.matchMedia) {
+        const mq = matchMedia('(prefers-color-scheme: dark)');
+        const follow = (e) => {
+            let saved = null;
+            try { saved = localStorage.getItem(THEME_KEY); } catch (err) { /* ignore */ }
+            if (!saved) applyTheme(e.matches ? 'dark' : 'light', false);
+        };
+        if (mq.addEventListener) mq.addEventListener('change', follow);
+    }
+}
+document.addEventListener('DOMContentLoaded', initThemeToggle);
+
+// ====================== МОДЕРАЦІЯ ======================
+// Використовується в chat.js (кнопка ✕ на повідомленні) та, за потреби, на інших сторінках.
+function isStaff() {
+    return appState.role === 'owner' || appState.role === 'moderator';
+}
+
+// Видалення матеріалу модератором через DELETE /admin/content/{kind}/{id} (дію буде записано в журнал).
+// kind: question | answer | topic | post | chat | entry | master. Повертає true, якщо видалено.
+async function moderateDelete(kind, id) {
+    if (!isStaff()) return false;
+    if (!confirm('Видалити безповоротно? Дію буде записано в журнал.')) return false;
+    try {
+        await api('DELETE', `/admin/content/${kind}/${id}`);
+        showToast('Видалено');
+        return true;
+    } catch (err) {
+        showToast(err.message || 'Не вдалося видалити', 'error');
+        return false;
+    }
+}
+
+// ====================== ЗБЕРЕЖЕНЕ (закладки) ======================
+// Кнопка-закладка: bmBtn(kind, id). kind: question | answer | topic | post | car | entry | master.
+// Стан («збережено чи ні») підтягується з GET /bookmarks/ids і самостійно оновлюється на всіх кнопках сторінки.
+let bookmarkSet = null;          // Set рядків "kind:id", null доки не завантажено або користувач не увійшов
+let bookmarkLoading = null;
+
+function bmKey(kind, id) { return `${kind}:${id}`; }
+
+function bmState(on) {
+    return {
+        icon: 'ti ' + (on ? 'ti-bookmark-filled' : 'ti-bookmark'),
+        text: on ? 'Збережено' : 'Зберегти',
+        hint: on ? 'Прибрати зі збереженого' : 'Зберегти'
+    };
+}
+
+function bmBtn(kind, id, opts) {
+    const o = opts || {};
+    const on = !!bookmarkSet && bookmarkSet.has(bmKey(kind, id));
+    const st = bmState(on);
+    return `<button type="button" class="bm-btn${on ? ' active' : ''}" data-bm-kind="${kind}" data-bm-id="${id}" aria-pressed="${on}" aria-label="${st.hint}" title="${st.hint}"><i class="${st.icon}"></i>${o.label ? `<span>${st.text}</span>` : ''}</button>`;
+}
+
+// Оновлює вигляд усіх кнопок; пише в DOM лише коли щось змінилося (інакше MutationObserver зациклився б)
+function refreshBookmarkButtons() {
+    document.querySelectorAll('.bm-btn').forEach(btn => {
+        const on = !!bookmarkSet && bookmarkSet.has(bmKey(btn.dataset.bmKind, btn.dataset.bmId));
+        const st = bmState(on);
+        if (btn.classList.contains('active') !== on) btn.classList.toggle('active', on);
+        if (btn.getAttribute('aria-pressed') !== String(on)) btn.setAttribute('aria-pressed', String(on));
+        if (btn.title !== st.hint) { btn.title = st.hint; btn.setAttribute('aria-label', st.hint); }
+        const icon = btn.querySelector('i');
+        if (icon && icon.className !== st.icon) icon.className = st.icon;
+        const label = btn.querySelector('span');
+        if (label && label.textContent !== st.text) label.textContent = st.text;
+    });
+}
+
+function loadBookmarks(force) {
+    if (!appState.isLoggedIn) { bookmarkSet = null; refreshBookmarkButtons(); return Promise.resolve(); }
+    if (bookmarkSet && !force) return Promise.resolve();
+    if (!bookmarkLoading) {
+        bookmarkLoading = api('GET', '/bookmarks/ids')
+            .then(ids => {
+                const set = new Set();
+                Object.keys(ids || {}).forEach(k => (ids[k] || []).forEach(i => set.add(bmKey(k, i))));
+                bookmarkSet = set;
+            })
+            .catch(() => {})
+            .finally(() => { bookmarkLoading = null; refreshBookmarkButtons(); });
+    }
+    return bookmarkLoading;
+}
+
+// Клік по закладці (capture: щоб не спрацював перехід по картці, в якій лежить кнопка)
+document.addEventListener('click', async (e) => {
+    const btn = e.target.closest && e.target.closest('.bm-btn');
+    if (!btn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!appState.isLoggedIn) {
+        showToast('Увійдіть, щоб зберігати матеріали');
+        openAuthModal();
+        return;
+    }
+    if (btn.dataset.busy) return;
+    const kind = btn.dataset.bmKind, id = btn.dataset.bmId, key = bmKey(kind, id);
+    const was = !!bookmarkSet && bookmarkSet.has(key);
+    btn.dataset.busy = '1';
+    try {
+        if (!bookmarkSet) bookmarkSet = new Set();
+        if (was) {
+            await api('DELETE', `/bookmarks/${kind}/${id}`);
+            bookmarkSet.delete(key);
+            showToast('Прибрано зі збереженого');
+        } else {
+            await api('POST', '/bookmarks', { kind, item_id: Number(id) });
+            bookmarkSet.add(key);
+            showToast('Збережено');
+        }
+        refreshBookmarkButtons();
+        document.dispatchEvent(new CustomEvent('autospilnota:bookmark', { detail: { kind, id, saved: !was } }));
+    } catch (err) {
+        showToast(err.message || 'Не вдалося зберегти', 'error');
+    } finally {
+        delete btn.dataset.busy;
+    }
+}, true);
+
+document.addEventListener('autospilnota:auth', () => { bookmarkSet = null; loadBookmarks(true); refreshFriendBadge(); });
+
+// ====================== ДРУЗІ: лічильник нових запитів у меню профілю ======================
+let friendRequestCount = 0;
+
+function applyFriendBadge() {
+    document.querySelectorAll('.friends-badge').forEach(b => {
+        const text = friendRequestCount > 0 ? String(friendRequestCount > 9 ? '9+' : friendRequestCount) : '';
+        const want = text ? 'inline-flex' : 'none';
+        if (b.textContent !== text) b.textContent = text;
+        if (b.style.display !== want) b.style.display = want;
+    });
+}
+
+async function refreshFriendBadge() {
+    if (!appState.isLoggedIn) { friendRequestCount = 0; applyFriendBadge(); return; }
+    try {
+        const data = await api('GET', '/friends');
+        friendRequestCount = (data.incoming || []).length;
+    } catch (e) { /* ignore */ }
+    applyFriendBadge();
+}
+document.addEventListener('DOMContentLoaded', () => {
+    refreshFriendBadge();
+    setInterval(() => { if (!document.hidden) refreshFriendBadge(); }, 60000);
+});
+document.addEventListener('DOMContentLoaded', () => {
+    loadBookmarks();
+    // сторінки домальовують вміст після завантаження даних, тож підсвічуємо нові кнопки після кожної зміни DOM
+    let raf = 0;
+    new MutationObserver(() => {
+        if (raf) return;
+        raf = requestAnimationFrame(() => { raf = 0; refreshBookmarkButtons(); applyFriendBadge(); });
+    }).observe(document.body, { childList: true, subtree: true });
+});

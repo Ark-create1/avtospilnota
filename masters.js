@@ -1,6 +1,7 @@
 // masters.js — сторінка Майстрів (карта + фільтри + додавання СТО).
 // Дані з бекенду: GET /masters, POST /masters, DELETE /masters/{id}
 
+let cardMasterId = null; // id СТО, чия картка зараз відкрита
 let mastersMap = null;
 let mastersMarkersLayer = null;
 let mastersMarkersById = {};
@@ -105,15 +106,17 @@ function initMastersMap() {
     mastersMarkersLayer = L.layerGroup().addTo(mastersMap);
 
     mastersMap.on('click', (e) => {
-        if (!placingMode) return;
+        if (!placingMode) { hideMasterCard(); return; }
         pendingCoords = { lat: e.latlng.lat, lng: e.latlng.lng };
         placingMode = false;
         document.getElementById('mastersMap').style.cursor = '';
         openMasterModal();
     });
-    
-    
-    // ОСЬ ЦЕЙ РЯДОК ТРЕБА ДОДАТИ:
+
+    // Карта створюється до того, як сторінка отримає остаточну висоту, тож Leaflet треба повідомляти про кожну зміну розміру
+    // (поворот телефона, рядок адреси, зміна вікна). Таймер лишається запасним варіантом для браузерів без ResizeObserver.
+    const mapEl = document.getElementById('mastersMap');
+    if (mapEl && window.ResizeObserver) new ResizeObserver(() => mastersMap.invalidateSize()).observe(mapEl);
     setTimeout(() => { mastersMap.invalidateSize(); }, 200);
 }
 
@@ -145,12 +148,23 @@ function locateMe(silent) {
 
 function initLocate() {
     const btn = document.getElementById('locateBtn');
-    if (btn) btn.addEventListener('click', () => locateMe(false));
-    // Якщо дозвіл уже надано раніше — центруємо карту автоматично, інакше чекаємо кнопку.
+    const pill = document.getElementById('locatePill');
+    const hidePill = () => { if (pill) pill.style.display = 'none'; };
+    const showPill = () => { if (pill) pill.style.display = 'flex'; };
+    if (btn) btn.addEventListener('click', () => { locateMe(false); hidePill(); });
+    if (pill) pill.addEventListener('click', () => { locateMe(false); hidePill(); });
+    // Дозвіл уже є — центруємо карту автоматично. Заборонено — нічого не показуємо.
+    // Ще не питали — не смикаємо браузерним запитом при вході, а показуємо кнопку «Знайти СТО поруч».
     if (navigator.permissions && navigator.permissions.query) {
         navigator.permissions.query({ name: 'geolocation' })
-            .then(r => { if (r.state === 'granted') locateMe(true); })
-            .catch(() => {});
+            .then(r => {
+                if (r.state === 'granted') { locateMe(true); hidePill(); }
+                else if (r.state === 'denied') hidePill();
+                else showPill();
+            })
+            .catch(showPill);
+    } else {
+        showPill();
     }
 }
 
@@ -276,8 +290,7 @@ function renderMastersList() {
             if (!master) return;
             mastersMap.setView([master.lat, master.lng], 15);
 
-            const marker = mastersMarkersById[master.id];
-            if (marker) marker.openPopup();
+            showMasterCard(master);
         });
     });
 }
@@ -289,22 +302,44 @@ function renderMastersOnMap() {
 
     const masters = getFilteredMasters();
     masters.forEach(m => {
-        const popupHtml = `
-            <div class="master-popup">
-                <div class="mp-name">${escapeHtml(m.name)}</div>
-                <div class="mp-addr"><i class="ti ti-map-pin"></i> ${escapeHtml(m.address)}</div>
-                ${m.phone ? `<div class="mp-phone"><i class="ti ti-phone"></i> ${escapeHtml(m.phone)}</div>` : ''}
-                ${m.description ? `<div class="mp-desc">${escapeHtml(m.description)}</div>` : ''}
-                <div class="mp-tags">
-                    ${(m.specialization || []).map(s => `<span class="mp-tag">${escapeHtml(s)}</span>`).join('')}
-                </div>
-                ${m.added_by ? `<div class="mp-added-by">Додав: ${escapeHtml(m.added_by)}</div>` : ''}
-                ${canDelete(m) ? `<button type="button" class="mp-delete" data-id="${m.id}" style="margin-top:8px; background:none; border:none; color:#A32D2D; font-size:12px; cursor:pointer; padding:0; text-decoration:underline;">Видалити</button>` : ''}
-            </div>
-        `;
-        const marker = L.marker([m.lat, m.lng]).bindPopup(popupHtml).addTo(mastersMarkersLayer);
+        const marker = L.marker([m.lat, m.lng]).addTo(mastersMarkersLayer);
+        marker.on('click', () => showMasterCard(m));
         mastersMarkersById[m.id] = marker;
     });
+    // Якщо відкриту картку відфільтрували чи видалили, ховаємо її
+    if (cardMasterId !== null && !masters.some(m => m.id === cardMasterId)) hideMasterCard();
+}
+
+function showMasterCard(m) {
+    const card = document.getElementById('masterCard');
+    if (!card || !m) return;
+    cardMasterId = m.id;
+    const tel = m.phone ? String(m.phone).replace(/[^\d+]/g, '') : '';
+    const route = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(m.lat + ',' + m.lng)}`;
+    card.innerHTML = `
+        <button type="button" class="master-card-close" aria-label="Закрити">&times;</button>
+        <div class="mp-name">${escapeHtml(m.name)}</div>
+        <div class="mp-addr"><i class="ti ti-map-pin"></i> ${escapeHtml(m.address)}</div>
+        ${m.phone ? `<div class="mp-phone"><i class="ti ti-phone"></i> ${escapeHtml(m.phone)}</div>` : ''}
+        ${m.description ? `<div class="mp-desc">${escapeHtml(m.description)}</div>` : ''}
+        <div class="mp-tags">${(m.specialization || []).map(s => `<span class="mp-tag">${escapeHtml(s)}</span>`).join('')}</div>
+        ${m.added_by ? `<div class="mp-added-by">Додав: ${escapeHtml(m.added_by)}</div>` : ''}
+        <div class="mp-actions">
+            <a class="primary" href="${route}" target="_blank" rel="noopener"><i class="ti ti-route"></i> Маршрут</a>
+            ${tel ? `<a href="tel:${tel}"><i class="ti ti-phone"></i> Подзвонити</a>` : ''}
+            ${bmBtn('master', m.id)}
+        </div>
+        ${canDelete(m) ? `<button type="button" class="mp-delete" data-id="${m.id}" style="margin-top:10px; background:none; border:none; color:#A32D2D; font-size:12px; cursor:pointer; padding:0; text-decoration:underline;">Видалити</button>` : ''}
+    `;
+    card.querySelector('.master-card-close').addEventListener('click', hideMasterCard);
+    card.classList.add('show');
+    mastersMap.panTo([m.lat, m.lng]);
+}
+
+function hideMasterCard() {
+    const card = document.getElementById('masterCard');
+    if (card) card.classList.remove('show');
+    cardMasterId = null;
 }
 
 async function saveNewMaster() {
@@ -334,8 +369,7 @@ async function saveNewMaster() {
         renderMastersList();
         renderMastersOnMap();
         mastersMap.setView([created.lat, created.lng], 15);
-        const marker = mastersMarkersById[created.id];
-        if (marker) marker.openPopup();
+        showMasterCard(created);
         showToast('СТО додано на карту');
     } catch (e) {
         showToast(e.message, 'error');

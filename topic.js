@@ -148,7 +148,8 @@ function renderTopicHeader(topic) {
         `<a href="profile.html?user=${encodeURIComponent(topic.author)}" style="color:inherit;">${escapeHtml(topic.author)}</a> · ${timeAgo(topic.timestamp)} · ${topic.views || 0} переглядів`;
     document.getElementById('topicTags').innerHTML =
         `<span class="tag">${escapeHtml(topic.category)}</span>` +
-        (topic.subcategory ? `<span class="tag">${escapeHtml(topic.subcategory)}</span>` : '');
+        (topic.subcategory ? `<span class="tag">${escapeHtml(topic.subcategory)}</span>` : '') +
+        bmBtn('topic', topic.id, { label: true });
     document.getElementById('topicText').textContent = topic.text;
     document.getElementById('topicMedia').innerHTML = mediaHtml(topic.photo_url, topic.youtube_id);
 }
@@ -199,6 +200,7 @@ function renderPosts(posts) {
                         <button class="reply-action-btn" data-quote="${p.id}">
                             <i class="ti ti-quote"></i> Цитувати
                         </button>
+                        ${bmBtn('post', p.id)}
                     </div>
                 </div>
             </div>

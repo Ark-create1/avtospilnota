@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<script>(function(){try{var t=localStorage.getItem('autospilnota_theme');if(!t&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches)t='dark';if(t==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();</script>
 <title>Форум — АвтоСпільнота</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@400;600;700&family=Manrope:wght@400;500;600&display=swap" rel="stylesheet">
@@ -30,7 +31,7 @@
     color: var(--text-muted); cursor: pointer; transition: all 0.15s;
   }
   .forum-cat-btn.active, .forum-cat-btn:hover {
-    background: var(--text); color: #fff; border-color: var(--text);
+    background: var(--text); color: var(--on-text); border-color: var(--text);
   }
 
   .forum-subcats {
@@ -110,7 +111,7 @@
   /* ── Завантаження, помилка, «Показати ще» ── */
   .forum-skeleton {
     height: 130px; border-radius: 14px; border: 1px solid var(--border);
-    background: linear-gradient(90deg, var(--bg-card) 25%, #eceae4 50%, var(--bg-card) 75%);
+    background: linear-gradient(90deg, var(--bg-card) 25%, var(--skeleton-hi, #eceae4) 50%, var(--bg-card) 75%);
     background-size: 200% 100%; animation: forumShimmer 1.3s infinite linear;
   }
   @keyframes forumShimmer { to { background-position: -200% 0; } }
@@ -124,7 +125,7 @@
     padding: 10px 26px; font-size: 13.5px; font-weight: 600; font-family: 'Manrope', sans-serif;
     color: var(--text); cursor: pointer; transition: all 0.15s;
   }
-  .btn-more:hover:not(:disabled) { background: var(--text); color: #fff; border-color: var(--text); }
+  .btn-more:hover:not(:disabled) { background: var(--text); color: var(--on-text); border-color: var(--text); }
   .btn-more:disabled { opacity: 0.6; cursor: default; }
 </style>
 </head>

@@ -13,7 +13,9 @@
     if (window.__autospilnotaChatLoaded) return;
     window.__autospilnotaChatLoaded = true;
 
-    const SEEN_KEY = 'autospilnota_chat_seen';
+    const SEEN_KEY = 'autospilnota_chat_seen_v2';   // JSON { slug кімнати: id останнього прочитаного повідомлення }
+    const ROOM_KEY = 'autospilnota_chat_room';       // остання відкрита кімната
+    const POLL_ROOMS_MS = 12000;                     // як часто оновлюємо список кімнат і лічильники непрочитаних
     const MAX_LEN = 500;             // максимальна довжина повідомлення
     const POLL_VISIBLE_MS = 4000;    // як часто питаємо нові повідомлення, коли вкладка відкрита
     const POLL_HIDDEN_MS = 20000;    // ... і коли вкладка у фоні
@@ -28,45 +30,135 @@
 
     // ====================== ШАР ДАНИХ (chatApi): HTTP до бекенду ======================
     const subscribers = [];
-    let cache = [];          // повідомлення, відсортовані за id
-    let lastId = 0;
-    let loaded = false;
-    let loadError = '';
+    let rooms = [];                  // кімнати з GET /chat/rooms
+    let threads = [];                // розмови з друзями з GET /dm/threads
+    const extraDm = new Set();       // друзі, з якими розмову щойно відкрили (повідомлень ще немає)
+    let markingRead = false;
+    const DM_PREFIX = 'dm:';         // особиста розмова живе в тому ж інтерфейсі як «кімната» зі slug dm:Імʼя
+    let roomsLoaded = false;
+    let roomsPolledAt = 0;
+    let roomSlug = '';               // поточна кімната
+    try { roomSlug = localStorage.getItem(ROOM_KEY) || ''; } catch (e) { /* ignore */ }
+    const stores = {};               // slug -> { cache, lastId, loaded, error }: у кожної кімнати свої повідомлення
     let pollTimer = null;
     let polling = false;
+    let pollingRooms = false;
+
+    function dmName(slug) { return slug && slug.startsWith(DM_PREFIX) ? slug.slice(DM_PREFIX.length) : ''; }
+    function dmRooms() {
+        const mk = (name, unread, lastId) => ({ slug: DM_PREFIX + name, title: name, description: 'Особисті повідомлення', icon: 'ti-user', read_only: false, dm: true, unread, last_id: lastId });
+        const list = threads.map(t => mk(t.friend, t.unread || 0, t.last_id));
+        extraDm.forEach(n => { if (!list.some(r => r.slug === DM_PREFIX + n)) list.push(mk(n, 0, 0)); });
+        return list;
+    }
+    function allRooms() { return rooms.concat(dmRooms()); }
+    // Повідомлення особистої розмови приходять у форматі {sender, recipient, ...}; інтерфейс чекає {author, ...}
+    function normDm(m) { return { id: m.id, author: m.sender, text: m.text, timestamp: m.timestamp, read: m.read, dm: true }; }
+
+    function store(slug) {
+        return stores[slug] || (stores[slug] = { cache: [], lastId: 0, loaded: false, error: '' });
+    }
+    function cur() { return store(roomSlug); }
 
     function notify() {
         subscribers.forEach(cb => { try { cb(); } catch (e) { /* ignore */ } });
     }
+    // Роль приходить із сервера вже після завантаження сторінки: перемальовуємо, щоб зʼявились кнопки модератора
+    document.addEventListener('autospilnota:auth', () => notify());
 
-    function mergeMessages(msgs) {
+    function readSeen() {
+        try {
+            const v = JSON.parse(localStorage.getItem(SEEN_KEY) || '{}');
+            return v && typeof v === 'object' ? v : {};
+        } catch (e) { return {}; }
+    }
+    function writeSeen(map) {
+        try { localStorage.setItem(SEEN_KEY, JSON.stringify(map)); } catch (e) { /* ignore */ }
+    }
+
+    function mergeMessages(st, msgs) {
         let changed = false;
         msgs.forEach(m => {
-            if (!cache.some(x => x.id === m.id)) {
-                cache.push(m);
+            if (!st.cache.some(x => x.id === m.id)) {
+                st.cache.push(m);
                 changed = true;
             }
-            if (m.id > lastId) lastId = m.id;
+            if (m.id > st.lastId) st.lastId = m.id;
         });
-        if (changed) cache.sort((a, b) => a.id - b.id);
+        if (changed) st.cache.sort((a, b) => a.id - b.id);
         return changed;
+    }
+
+    // Список кімнат і непрочитані в інших кімнатах. Для кімнат, яких користувач ще не бачив, «прочитане» ставимо на
+    // останнє повідомлення: нова людина не отримує лічильник на всю історію.
+    async function pollRooms() {
+        if (pollingRooms) return;
+        pollingRooms = true;
+        try {
+            const seen = readSeen();
+            const q = Object.keys(seen).map(k => `${k}:${seen[k]}`).join(',');
+            const [list, thr] = await Promise.all([
+                api('GET', '/chat/rooms' + (q ? '?seen=' + encodeURIComponent(q) : '')),
+                appState.isLoggedIn ? api('GET', '/dm/threads').catch(() => threads) : Promise.resolve([])
+            ]);
+            threads = Array.isArray(thr) ? thr : [];
+            let seenChanged = false;
+            list.forEach(r => {
+                if (!(r.slug in seen)) { seen[r.slug] = r.last_id; seenChanged = true; r.unread = 0; }
+            });
+            if (seenChanged) writeSeen(seen);
+            rooms = list;
+            roomsLoaded = true;
+            roomsPolledAt = Date.now();
+            if (!allRooms().some(r => r.slug === roomSlug)) roomSlug = rooms[0] ? rooms[0].slug : '';
+            notify();
+        } catch (e) {
+            if (!roomsLoaded) {
+                const st = cur();
+                const changed = st.error !== e.message;
+                st.error = e.message;
+                if (changed) notify();
+            }
+        } finally {
+            pollingRooms = false;
+        }
+    }
+
+    async function pollMessages() {
+        const slug = roomSlug;
+        const st = store(slug);
+        try {
+            const dm = dmName(slug);
+            let path;
+            if (dm) {
+                path = `/dm/${encodeURIComponent(dm)}?${st.lastId ? `after_id=${st.lastId}&` : ''}limit=100`;
+            } else {
+                const room = slug ? `room=${encodeURIComponent(slug)}&` : '';
+                path = st.lastId ? `/chat?${room}after_id=${st.lastId}&limit=100` : `/chat?${room}limit=100`;
+            }
+            let msgs = await api('GET', path);
+            if (dm) msgs = msgs.map(normDm);
+            const hadError = !!st.error;
+            st.error = '';
+            const firstLoad = !st.loaded;
+            st.loaded = true;
+            if ((mergeMessages(st, msgs) || firstLoad || hadError) && slug === roomSlug) notify();
+        } catch (e) {
+            const changed = st.error !== e.message;
+            st.error = e.message;
+            if (changed && slug === roomSlug) notify();
+        }
     }
 
     async function pollOnce() {
         if (polling) return;
         polling = true;
         try {
-            const path = lastId ? `/chat?after_id=${lastId}&limit=100` : '/chat?limit=100';
-            const msgs = await api('GET', path);
-            const hadError = !!loadError;
-            loadError = '';
-            const firstLoad = !loaded;
-            loaded = true;
-            if (mergeMessages(msgs) || firstLoad || hadError) notify();
-        } catch (e) {
-            const changed = loadError !== e.message;
-            loadError = e.message;
-            if (changed) notify();
+            if (!roomsLoaded) await pollRooms();
+            const startedIn = roomSlug;
+            await pollMessages();
+            if (roomSlug !== startedIn) await pollMessages();   // кімнату перемкнули, поки йшов запит
+            if (Date.now() - roomsPolledAt > POLL_ROOMS_MS) await pollRooms();
         } finally {
             polling = false;
         }
@@ -81,18 +173,61 @@
     }
 
     const chatApi = {
-        getMessages() { return cache; },
-        isLoaded() { return loaded; },
-        getError() { return loadError; },
+        getMessages() { return cur().cache; },
+        removeMessage(id) { const st = cur(); st.cache = st.cache.filter(m => m.id !== id); notify(); },
+        isLoaded() { return roomsLoaded && cur().loaded; },
+        getError() { return cur().error; },
+
+        // ----- кімнати -----
+        getRooms() { return allRooms(); },                 // кімнати, потім особисті розмови (мають dm: true)
+        getRoomSlug() { return roomSlug; },
+        getRoom() { return allRooms().find(r => r.slug === roomSlug) || null; },
+        isDm() { return !!dmName(roomSlug); },
+        openDm(name) {
+            if (!name) return;
+            if (!threads.some(t => t.friend === name)) extraDm.add(name);
+            const slug = DM_PREFIX + name;
+            if (slug !== roomSlug) this.setRoom(slug);
+        },
+        canWrite() {
+            const r = this.getRoom();
+            return !!r && (!r.read_only || isStaff());
+        },
+        setRoom(slug) {
+            if (!slug || slug === roomSlug || !allRooms().some(r => r.slug === slug)) return;
+            roomSlug = slug;
+            try { localStorage.setItem(ROOM_KEY, slug); } catch (e) { /* ignore */ }
+            notify();            // одразу показуємо збережене з кешу кімнати (або «Завантаження…»)
+            pollOnce();
+        },
+        // Непрочитані: у поточній кімнаті рахуємо з кешу, в інших беремо з сервера (?seen=)
+        unreadFor(slug) {
+            const me = currentUser();
+            if (slug === roomSlug) {
+                if (dmName(slug)) return cur().cache.filter(m => m.author !== me && !m.read).length;
+                const seen = readSeen()[slug] || 0;
+                return cur().cache.filter(m => m.id > seen && m.author !== me).length;
+            }
+            const r = allRooms().find(x => x.slug === slug);
+            return r ? (r.unread || 0) : 0;
+        },
+        unreadElsewhere() {
+            return allRooms().reduce((n, r) => n + (r.slug === roomSlug ? 0 : (r.unread || 0)), 0);
+        },
 
         // Повертає { ok: true } або { ok: false, error: '...' }
         async send(rawText) {
             const text = String(rawText || '').replace(/\s+/g, ' ').trim();
             if (!text) return { ok: false, error: 'Напишіть повідомлення' };
             if (text.length > MAX_LEN) return { ok: false, error: `Не більше ${MAX_LEN} символів` };
+            if (!this.canWrite()) return { ok: false, error: 'У цій кімнаті пишуть лише модератори й адміністрація' };
+            const slug = roomSlug;
+            const dm = dmName(slug);
             try {
-                const msg = await api('POST', '/chat', { text });
-                mergeMessages([msg]);
+                let msg;
+                if (dm) msg = normDm(await api('POST', `/dm/${encodeURIComponent(dm)}`, { text }));
+                else msg = await api('POST', '/chat', { text, room: slug });
+                mergeMessages(store(slug), [msg]);
                 notify();
                 return { ok: true };
             } catch (e) {
@@ -111,13 +246,34 @@
         },
 
         getSeen() {
-            const v = parseInt(localStorage.getItem(SEEN_KEY) || '0', 10);
-            return isNaN(v) ? 0 : v;
+            return readSeen()[roomSlug] || 0;
         },
 
         markSeen() {
-            if (!lastId) return;
-            try { localStorage.setItem(SEEN_KEY, String(lastId)); } catch (e) { /* ignore */ }
+            const st = cur();
+            const dm = dmName(roomSlug);
+            if (dm) {   // особисті: прочитане зберігає сервер (read_at), а не localStorage
+                const me = currentUser();
+                const unread = st.cache.filter(m => m.author !== me && !m.read);
+                if (unread.length && !markingRead) {
+                    markingRead = true;
+                    api('POST', `/dm/${encodeURIComponent(dm)}/read`)
+                        .then(() => {
+                            unread.forEach(m => { m.read = true; });
+                            const t = threads.find(x => x.friend === dm);
+                            if (t) t.unread = 0;
+                            notify();
+                        })
+                        .catch(() => { /* спробуємо наступного разу */ })
+                        .finally(() => { markingRead = false; });
+                }
+                return;
+            }
+            if (!st.lastId || !roomSlug) return;
+            const seen = readSeen();
+            if ((seen[roomSlug] || 0) < st.lastId) { seen[roomSlug] = st.lastId; writeSeen(seen); }
+            const r = rooms.find(x => x.slug === roomSlug);
+            if (r) r.unread = 0;
         }
     };
 
@@ -156,6 +312,10 @@
             .chat-list { overscroll-behavior: contain; }
             .chat-list .msg-bubble { overflow-wrap: anywhere; word-break: break-word; }
             .chat-list .msg-wrap.grouped { margin-top: -6px; }
+            .chat-list .msg-wrap { position: relative; }
+            .chat-list .msg-del { position: absolute; top: 0; right: 0; width: 24px; height: 24px; border: none; border-radius: 6px; background: var(--bg-card); color: var(--red); font-size: 12px; cursor: pointer; opacity: 0; box-shadow: 0 1px 4px rgba(0,0,0,0.15); }
+            .chat-list .msg-wrap:hover .msg-del, .chat-list .msg-del:focus { opacity: 1; }
+            @media (hover: none) { .chat-list .msg-del { opacity: 0.7; } }
             .chat-day { display: flex; align-items: center; justify-content: center; margin: 4px 0; }
             .chat-day span {
                 font-size: 10.5px; color: var(--text-hint); background: var(--bg);
@@ -249,6 +409,56 @@
                 }
                 .chat-float .chat-input-area { padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
             }
+
+            /* Кімнати чату: на вузьких панелях горизонтальний ряд, у розгорнутому чаті бічна колонка як у Discord */
+            .chat-rooms {
+                flex: 0 0 auto; display: flex; gap: 6px; overflow-x: auto; padding: 8px 12px;
+                border-bottom: 1px solid var(--border); scrollbar-width: none;
+            }
+            .chat-rooms::-webkit-scrollbar { display: none; }
+            .chat-room {
+                flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px; position: relative;
+                border: 1px solid var(--border); background: var(--bg); color: var(--text); border-radius: 999px;
+                padding: 5px 11px; font: inherit; font-size: 12.5px; line-height: 1.2; cursor: pointer; white-space: nowrap;
+            }
+            .chat-room i { font-size: 14px; color: var(--text-hint); }
+            .chat-room:hover { border-color: var(--red); }
+            .chat-room.active { background: var(--red); border-color: var(--red); color: #fff; font-weight: 600; }
+            .chat-room.active i { color: #fff; }
+            .chat-room .cr-dot {
+                min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--red); color: #fff;
+                font-size: 10px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+            }
+            .chat-head .chat-title { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+            .chat-readonly {
+                display: none; flex: 0 0 auto; align-items: center; gap: 6px; padding: 12px 14px; font-size: 12.5px;
+                color: var(--text-hint); border-top: 1px solid var(--border); background: var(--bg);
+            }
+            .chat-readonly.show { display: flex; }
+            .chat-head .online-count.dm-hidden { display: none !important; }
+            .chat-rooms-sep {
+                flex: 0 0 auto; align-self: center; font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase;
+                color: var(--text-hint); padding: 0 4px 0 8px; border-left: 1px solid var(--border); margin-left: 4px;
+            }
+
+            @media (min-width: 901px) {
+                .chat-expanded.open { display: grid; grid-template-columns: 220px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto auto auto; }
+                .chat-expanded .chat-rooms {
+                    grid-column: 1; grid-row: 1 / -1; flex-direction: column; overflow-x: hidden; overflow-y: auto;
+                    border-bottom: none; border-right: 1px solid var(--border); padding: 12px 10px; gap: 4px; background: var(--bg);
+                }
+                .chat-expanded .chat-room { border: none; border-radius: 10px; background: none; padding: 9px 10px; font-size: 13.5px; width: 100%; }
+                .chat-expanded .chat-room:hover { background: var(--bg-card); }
+                .chat-expanded .chat-room.active { background: var(--red); }
+                .chat-expanded .chat-room .cr-dot { margin-left: auto; }
+                .chat-expanded .chat-room .cr-lock { margin-left: auto; }
+                .chat-expanded .chat-rooms-sep { align-self: stretch; border-left: none; margin: 10px 0 2px; padding: 8px 10px 0; border-top: 1px solid var(--border); }
+                .chat-expanded .chat-head { grid-column: 2; grid-row: 1; }
+                .chat-expanded .chat-msgs { grid-column: 2; grid-row: 2; }
+                .chat-expanded .chat-newbtn { grid-column: 2; grid-row: 3; }
+                .chat-expanded .chat-hint { grid-column: 2; grid-row: 4; }
+                .chat-expanded .chat-input-area, .chat-expanded .chat-readonly { grid-column: 2; grid-row: 5; }
+            }
         `;
         const style = document.createElement('style');
         style.id = 'chatStyles';
@@ -274,22 +484,38 @@
             this.root.innerHTML = `
                 <div class="chat-head">
                     <i class="ti ti-messages" style="font-size:17px; color:var(--red);"></i>
-                    Онлайн-чат
+                    <span class="chat-title">Чат</span>
                     <div class="online-count" title="Учасників, що писали за останню добу">
                         <div class="online-dot"></div><span class="chat-active-count">0</span> за добу
                     </div>
                     ${this.opts.onExpand ? '<button class="chat-expand-btn" type="button" aria-label="Розгорнути чат" title="Розгорнути"><i class="ti ti-arrows-maximize"></i></button>' : ''}
                     ${this.opts.closable ? '<button class="chat-sheet-close chat-close-btn" type="button" aria-label="Закрити чат"><i class="ti ti-x"></i></button>' : ''}
                 </div>
+                <div class="chat-rooms" role="tablist" aria-label="Кімнати чату"></div>
                 <div class="chat-msgs chat-list" role="log" aria-live="polite"></div>
                 <button class="chat-newbtn" type="button" style="display:none;"></button>
                 <div class="chat-hint" role="status"></div>
+                <div class="chat-readonly" role="note"><i class="ti ti-lock"></i><span>У цій кімнаті пишуть лише модератори й адміністрація</span></div>
                 <div class="chat-input-area">
                     <input type="text" class="chat-text" maxlength="${MAX_LEN}" placeholder="Написати повідомлення..." autocomplete="off">
                     <button class="chat-send chat-send-btn" type="button" aria-label="Надіслати"><i class="ti ti-send"></i></button>
                 </div>
             `;
             this.list = this.root.querySelector('.chat-list');
+            this.list.addEventListener('click', async (e) => {
+                const b = e.target.closest('[data-del]');
+                if (!b) return;
+                const id = parseInt(b.dataset.del, 10);
+                if (await moderateDelete('chat', id)) chatApi.removeMessage(id);
+            });
+            this.roomsEl = this.root.querySelector('.chat-rooms');
+            this.titleEl = this.root.querySelector('.chat-title');
+            this.readonlyEl = this.root.querySelector('.chat-readonly');
+            this.inputAreaEl = this.root.querySelector('.chat-input-area');
+            this.roomsEl.addEventListener('click', (e) => {
+                const b = e.target.closest('[data-room]');
+                if (b) chatApi.setRoom(b.dataset.room);
+            });
             this.input = this.root.querySelector('.chat-text');
             this.sendBtn = this.root.querySelector('.chat-send-btn');
             this.hintEl = this.root.querySelector('.chat-hint');
@@ -362,7 +588,49 @@
             this.scrollToBottom();
         }
 
+        // Ряд кімнат. Перемальовуємо лише коли щось змінилось, щоб не збивати горизонтальну прокрутку.
+        renderRooms() {
+            const list = chatApi.getRooms();
+            const cur = chatApi.getRoomSlug();
+            const sig = cur + '|' + list.map(r => `${r.slug}:${r.title}:${r.read_only}:${r.dm ? 1 : 0}:${chatApi.unreadFor(r.slug)}`).join(',');
+            if (sig === this.roomsSig) return;
+            this.roomsSig = sig;
+            const left = this.roomsEl.scrollLeft;
+            this.roomsEl.innerHTML = list.map(r => {
+                const n = r.slug === cur ? 0 : chatApi.unreadFor(r.slug);
+                const active = r.slug === cur;
+                return (r.dm && !list.some((x, i) => x.dm && list.indexOf(x) < list.indexOf(r)) ? '<span class="chat-rooms-sep">Особисті</span>' : '') +
+                    `<button type="button" class="chat-room${active ? ' active' : ''}" role="tab" aria-selected="${active}" data-room="${escapeHtml(r.slug)}" title="${escapeHtml(r.description || '')}">` +
+                    `<i class="ti ${escapeHtml(r.icon || 'ti-hash')}"></i><span class="cr-name">${escapeHtml(r.title)}</span>` +
+                    (r.read_only ? '<i class="ti ti-lock cr-lock"></i>' : '') +
+                    (n > 0 ? `<span class="cr-dot">${n > 9 ? '9+' : n}</span>` : '') + `</button>`;
+            }).join('');
+            this.roomsEl.scrollLeft = left;
+            const act = this.roomsEl.querySelector('.chat-room.active');
+            if (act && this.roomsEl.scrollWidth > this.roomsEl.clientWidth && this.roomsEl.scrollHeight <= this.roomsEl.clientHeight + 2) {
+                // активна кімната має бути в полі зору (лише для горизонтального ряду)
+                const l = act.offsetLeft, r = l + act.offsetWidth;
+                if (l < this.roomsEl.scrollLeft) this.roomsEl.scrollLeft = l - 12;
+                else if (r > this.roomsEl.scrollLeft + this.roomsEl.clientWidth) this.roomsEl.scrollLeft = r - this.roomsEl.clientWidth + 12;
+            }
+        }
+
         render() {
+            this.renderRooms();
+            const room = chatApi.getRoom();
+            this.titleEl.textContent = room ? room.title : 'Чат';
+            this.titleEl.title = room ? (room.description || '') : '';
+            const oc = this.root.querySelector('.online-count');
+            if (oc) oc.classList.toggle('dm-hidden', !!(room && room.dm));   // «активних за добу» не має сенсу в розмові двох
+            const canWrite = chatApi.canWrite() || !room;
+            this.inputAreaEl.style.display = canWrite ? '' : 'none';
+            this.readonlyEl.classList.toggle('show', !canWrite);
+            if (this.roomSlug !== chatApi.getRoomSlug()) {      // перемкнули кімнату: починаємо з низу нової стрічки
+                this.roomSlug = chatApi.getRoomSlug();
+                this.firstRender = true;
+                this.lastCount = 0;
+                this.hideNewBtn();
+            }
             if (!chatApi.isLoaded()) {
                 const err = chatApi.getError();
                 this.list.innerHTML = `<div class="chat-empty">${err ? escapeHtml(err) + '<br>Повторюємо спробу...' : 'Завантаження чату...'}</div>`;
@@ -382,10 +650,12 @@
                 const mine = me && m.author === me;
                 html += `<div class="msg-wrap${mine ? ' me' : ''}${grouped ? ' grouped' : ''}">` +
                     (grouped ? '' : `<div class="msg-author"${mine ? ' style="text-align:right;"' : ''}>${mine ? 'Ви' : escapeHtml(m.author)} · ${formatTime(m.timestamp)}</div>`) +
-                    `<div class="msg-bubble">${escapeHtml(m.text)}</div></div>`;
+                    `<div class="msg-bubble">${escapeHtml(m.text)}</div>` +
+                    (isStaff() && !m.dm ? `<button type="button" class="msg-del" data-del="${m.id}" title="Видалити (модератор)" aria-label="Видалити повідомлення">✕</button>` : '') +
+                    `</div>`;
                 prev = m;
             });
-            if (!msgs.length) html = '<div class="chat-empty">Повідомлень поки немає. Напишіть першим!</div>';
+            if (!msgs.length) html = '<div class="chat-empty">У цій кімнаті ще тихо. Напишіть першим!</div>';
             this.list.innerHTML = html;
 
             // Лічильник активних за добу
@@ -474,9 +744,8 @@
                 setBadge('');
                 return;
             }
-            const seen = chatApi.getSeen();
-            const me = currentUser();
-            const unread = chatApi.getMessages().filter(m => m.id > seen && m.author !== me).length;
+            // непрочитані в поточній кімнаті (з кешу) плюс у всіх інших (з сервера)
+            const unread = chatApi.unreadFor(chatApi.getRoomSlug()) + chatApi.unreadElsewhere();
             setBadge(unread > 9 ? '9+' : (unread > 0 ? String(unread) : ''));
         }
 
@@ -549,6 +818,15 @@
             if (e.key === 'Escape' && bigOpen) closeBig();
             else if (e.key === 'Escape' && isOpen) close();
         });
+
+        // Відкрити особисту розмову з друга (кнопка «Написати» на сторінці друзів)
+        window.autospilnotaChat = {
+            openDm(name) {
+                chatApi.openDm(name);
+                if (window.innerWidth > MOBILE_MAX) openBig(); else if (!isOpen) open();
+                chatApi.markSeen();
+            }
+        };
 
         chatApi.subscribe(() => {
             if (isOpen || bigOpen || dockVisible()) chatApi.markSeen();

@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<script>(function(){try{var t=localStorage.getItem('autospilnota_theme');if(!t&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches)t='dark';if(t==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();</script>
 <title>Гараж — АвтоСпільнота</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@400;600;700&family=Manrope:wght@400;500;600&display=swap" rel="stylesheet">
@@ -30,6 +31,51 @@
   /* ── Вкладки типу ── */
   .type-tabs { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; }
   .type-tabs::-webkit-scrollbar { display: none; }
+
+  /* ---- Мої авто ---- */
+  .my-cars-head { font-family: 'Unbounded', sans-serif; font-size: 13px; margin: 4px 0 8px; }
+  .my-cars { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 6px; scrollbar-width: none; }
+  .my-cars::-webkit-scrollbar { display: none; }
+  .my-car {
+    flex: 0 0 150px; display: flex; flex-direction: column; gap: 2px; padding: 0 0 10px; overflow: hidden; text-decoration: none; color: inherit;
+    background: var(--bg-card); border: 1px solid var(--border); border-radius: 14px; cursor: pointer; font: inherit; text-align: left;
+  }
+  .my-car:hover { border-color: var(--red); }
+  .my-car .mc-img { height: 84px; background: var(--red-light); display: flex; align-items: center; justify-content: center; color: var(--red); font-size: 28px; margin-bottom: 6px; }
+  .my-car .mc-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .my-car b, .my-car span { padding: 0 10px; }
+  .my-car b { font-size: 13px; line-height: 1.3; }
+  .my-car span { font-size: 11px; color: var(--text-hint); }
+  .my-car.add { align-items: center; justify-content: center; gap: 6px; border-style: dashed; min-height: 140px; color: var(--red); padding: 10px; }
+  .my-car.add i { font-size: 26px; }
+  .my-car.add b { padding: 0; }
+
+  /* ---- Форма «Додати авто» як нижня панель ---- */
+  #carModal { align-items: flex-end; padding: 0; background: rgba(0,0,0,0.45); }
+  #carModal .modal-content {
+    max-width: 560px; width: 100%; margin: 0 auto; max-height: 88vh; display: flex; flex-direction: column;
+    border-radius: 18px 18px 0 0; transform: translateY(100%);
+  }
+  #carModal.show .modal-content { transform: translateY(0); }
+  #carModal .modal-body { overflow-y: auto; gap: 10px; padding: 14px 18px; }
+  #carModal .modal-footer { padding: 10px 18px calc(12px + env(safe-area-inset-bottom, 0px)); }
+  .car-photo-btn {
+    width: 100%; min-height: 110px; border: 2px dashed var(--border); border-radius: 14px; background: var(--bg-card);
+    color: var(--text-hint); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+    cursor: pointer; font: inherit; font-size: 13px;
+  }
+  .car-photo-btn i { font-size: 28px; color: var(--red); }
+  .car-photo-btn:hover { border-color: var(--red); }
+  .car-photo-preview { position: relative; display: none; }
+  .car-photo-preview img { width: 100%; max-height: 220px; object-fit: cover; border-radius: 14px; display: block; }
+  .car-photo-clear {
+    position: absolute; top: 8px; right: 8px; width: 32px; height: 32px; border: none; border-radius: 50%;
+    background: rgba(0,0,0,.6); color: #fff; font-size: 20px; line-height: 1; cursor: pointer;
+  }
+  .car-form-row { display: grid; gap: 10px; grid-template-columns: 1fr 1fr; }
+  .car-form-row.three { grid-template-columns: 1.3fr 1fr 1fr; }
+  .car-form-note { font-size: 12px; color: var(--text-hint); display: flex; gap: 6px; align-items: flex-start; line-height: 1.4; }
+  @media (max-width: 420px) { .car-form-row.three { grid-template-columns: 1fr 1fr; } .car-form-row.three input:first-child { grid-column: 1 / -1; } }
   .type-tab {
     flex-shrink: 0; background: var(--bg-card); border: 1px solid var(--border); border-radius: 20px;
     padding: 8px 16px; font-size: 13px; font-weight: 600; font-family: 'Manrope', sans-serif;
@@ -174,7 +220,7 @@
   /* ── Завантаження, помилка, «Показати ще» ── */
   .garage-skeleton {
     height: 400px; border-radius: 14px; border: 1px solid var(--border);
-    background: linear-gradient(90deg, var(--bg-card) 25%, #eceae4 50%, var(--bg-card) 75%);
+    background: linear-gradient(90deg, var(--bg-card) 25%, var(--skeleton-hi, #eceae4) 50%, var(--bg-card) 75%);
     background-size: 200% 100%; animation: garageShimmer 1.3s infinite linear;
   }
   @keyframes garageShimmer { to { background-position: -200% 0; } }
@@ -188,7 +234,7 @@
     padding: 10px 26px; font-size: 13.5px; font-weight: 600; font-family: 'Manrope', sans-serif;
     color: var(--text); cursor: pointer; transition: all 0.15s;
   }
-  .btn-more:hover:not(:disabled) { background: var(--text); color: #fff; border-color: var(--text); }
+  .btn-more:hover:not(:disabled) { background: var(--text); color: var(--on-text); border-color: var(--text); }
   .btn-more:disabled { opacity: 0.6; cursor: default; }
 </style>
 </head>
@@ -230,6 +276,8 @@
 
     <div id="buildOfWeek"></div>
 
+    <div id="myCars"></div>
+
     <div class="type-tabs" id="typeFilters">
       <button class="type-tab active" data-type="all">Усе</button>
       <button class="type-tab" data-type="repair">🔧 Ремонт</button>
@@ -256,22 +304,32 @@
   </main>
 </div>
 
-<!-- MODAL: Додати авто -->
+<!-- MODAL: Додати авто (нижня панель) -->
 <div class="modal" id="carModal">
   <div class="modal-content">
     <div class="modal-header">
       <h3>Додати авто в гараж</h3>
-      <button class="modal-close" id="closeCarModal">&times;</button>
+      <button class="modal-close" id="closeCarModal" aria-label="Закрити">&times;</button>
     </div>
     <div class="modal-body">
-      <input type="text" id="carMake" placeholder="Марка (наприклад, Audi)">
-      <input type="text" id="carModel" placeholder="Модель (наприклад, A6 C6)">
-      <input type="text" id="carEngineCode" placeholder="Код двигуна (наприклад, BRE) — опціонально">
-      <input type="number" id="carYear" placeholder="Рік випуску">
-      <input type="number" id="carMileage" placeholder="Пробіг, км">
+      <div id="carPhotoPick">
+        <button type="button" class="car-photo-btn" id="carPhotoBtn"><i class="ti ti-camera-plus"></i><span>Додати фото авто (необов'язково)</span></button>
+        <input type="file" id="carPhotoFile" accept="image/*" hidden>
+        <div class="car-photo-preview" id="carPhotoPreview"></div>
+      </div>
+      <div class="car-form-row">
+        <input type="text" id="carMake" placeholder="Марка (Audi)" autocomplete="off">
+        <input type="text" id="carModel" placeholder="Модель (A6 C6)" autocomplete="off">
+      </div>
+      <div class="car-form-row three">
+        <input type="text" id="carEngineCode" placeholder="Двигун (BRE)" autocomplete="off">
+        <input type="number" id="carYear" placeholder="Рік" inputmode="numeric">
+        <input type="number" id="carMileage" placeholder="Пробіг, км" inputmode="numeric">
+      </div>
+      <div class="car-form-note"><i class="ti ti-info-circle"></i><span>Документи й відео авто додамо пізніше, коли з'явиться сховище файлів. Записи про ремонти й фото робіт додаються на сторінці авто.</span></div>
     </div>
     <div class="modal-footer">
-      <button class="btn-red" id="saveCarBtn"><i class="ti ti-send"></i> Додати</button>
+      <button class="btn-red" id="saveCarBtn"><i class="ti ti-plus"></i> Додати авто</button>
     </div>
   </div>
 </div>
