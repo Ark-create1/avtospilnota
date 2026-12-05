@@ -44,6 +44,7 @@ MOD_LEVEL = {
     ("GET", "/admin/stats"), ("GET", "/admin/stats/daily"), ("GET", "/admin/users"), ("GET", "/admin/recent"),
     ("POST", "/admin/users/{user_id}/ban"), ("POST", "/admin/users/{user_id}/unban"),
     ("DELETE", "/admin/content/{kind}/{item_id}"),
+    ("GET", "/admin/reports"), ("POST", "/admin/reports/{report_id}/resolve"),
 }
 routes = {(m, r.path) for r in admin_module.router.routes for m in r.methods}
 ok(routes == OWNER_ONLY | MOD_LEVEL, "усі маршрути /admin віднесені до групи (новий маршрут без класифікації завалить тест)")
@@ -53,6 +54,7 @@ def call(method, path, headers=None):
     if path == "/admin/recent":
         url += "?kind=chat"
     body = {"role": "user"} if path.endswith("/role") else None
+    if "/resolve" in path: body = {"resolution": "dismissed"}
     if path == "/admin/rooms": body = {"slug": "x", "title": "x"}
     if path == "/admin/rooms/order": body = {"slugs": []}
     if path == "/admin/rooms/{slug}" and method == "PATCH": body = {"title": "x"}
