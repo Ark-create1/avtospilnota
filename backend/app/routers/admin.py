@@ -13,7 +13,7 @@ from typing import List, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from .. import models, schemas, auth, votes
 from ..database import get_db
@@ -422,4 +422,51 @@ def delete_room(
         moved = db.query(models.ChatMessage).filter(models.ChatMessage.room_id == r.id).update({"room_id": others[0].id})
         _log(db, actor, "room_delete", "chat_room", r.id, f"{slug}; повідомлень перенесено в {others[0].slug}: {moved}")
     db.delete(r)
+    db.commit()
+
+
+# ---------- скарги (модератори й власник) ----------
+@router.get("/reports", response_model=List[schemas.ReportOut])
+def list_reports(
+    status: Literal["open", "closed", "all"] = "open",
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    actor: models.User = Depends(auth.require_moderator),
+    db: Session = Depends(get_db),
+):
+    q = db.query(models.Report).options(joinedload(models.Report.reporter))
+    if status == "open":
+        q = q.filter(models.Report.status == "open")
+    elif status == "closed":
+        q = q.filter(models.Report.status != "open")
+    rows = q.order_by(models.Report.created_at.desc(), models.Report.id.desc()).offset(offset).limit(limit).all()
+    open_counts = {}
+    for kind, item_id, n in (db.query(models.Report.kind, models.Report.item_id, func.count(models.Report.id))
+                             .filter(models.Report.status == "open").group_by(models.Report.kind, models.Report.item_id)):
+        open_counts[(kind, item_id)] = n
+    return [schemas.ReportOut(
+        id=r.id, kind=r.kind, item_id=r.item_id, reason=r.reason, note=r.note or "", status=r.status,
+        reporter=r.reporter.name if r.reporter else "", author=r.author_name or "", snippet=r.snippet or "",
+        link=r.link or "", created_at=r.created_at, resolved_by=r.resolved_by or "", resolved_at=r.resolved_at,
+        same_target=open_counts.get((r.kind, r.item_id), 0)) for r in rows]
+
+
+@router.post("/reports/{report_id}/resolve", status_code=204)
+def resolve_report(
+    report_id: int,
+    data: schemas.ReportResolve,
+    actor: models.User = Depends(auth.require_moderator),
+    db: Session = Depends(get_db),
+):
+    """Закриває скаргу (і всі відкриті скарги на той самий об'єкт). Сам контент видаляється окремою дією «Видалити»."""
+    r = db.query(models.Report).filter(models.Report.id == report_id).first()
+    if not r:
+        raise HTTPException(status_code=404, detail="Скаргу не знайдено")
+    same = db.query(models.Report).filter(models.Report.kind == r.kind, models.Report.item_id == r.item_id,
+                                          models.Report.status == "open").all()
+    for x in (same or [r]):
+        x.status = data.resolution
+        x.resolved_by = actor.name
+        x.resolved_at = models.now_ms()
+    _log(db, actor, "report_" + data.resolution, r.kind, r.item_id, f"скарга #{r.id}: {r.reason}")
     db.commit()

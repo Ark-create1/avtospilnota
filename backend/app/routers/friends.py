@@ -83,6 +83,9 @@ def send_request(data: schemas.FriendRequestIn, response: Response,
         raise HTTPException(status_code=404, detail="Користувача з таким кодом не знайдено")
     if target.id == user.id:
         raise HTTPException(status_code=400, detail="Це ваш власний код")
+    from .blocks import is_blocked_either_way      # блокування в будь-який бік: відповідь така сама, як при невірному коді
+    if is_blocked_either_way(db, user.id, target.id):
+        raise HTTPException(status_code=404, detail="Користувача з таким кодом не знайдено")
 
     existing = find_friendship(db, user.id, target.id)
     if existing:

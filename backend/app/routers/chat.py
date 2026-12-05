@@ -116,6 +116,11 @@ def list_messages(
     q = (db.query(models.ChatMessage)
          .options(joinedload(models.ChatMessage.author), joinedload(models.ChatMessage.room))
          .filter(models.ChatMessage.room_id == r.id))
+    if me:
+        from .blocks import blocked_ids      # власних заблокованих не показуємо
+        hidden = blocked_ids(db, me.id)
+        if hidden:
+            q = q.filter(or_(models.ChatMessage.author_id.is_(None), ~models.ChatMessage.author_id.in_(hidden)))
     if after_id:
         msgs = q.filter(models.ChatMessage.id > after_id).order_by(models.ChatMessage.id.asc()).limit(limit).all()
     else:

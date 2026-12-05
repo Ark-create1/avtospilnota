@@ -28,7 +28,7 @@ def _thumb(url: Optional[str], youtube_id: str = "") -> str:
     return ""
 
 
-def _resolve(db: Session, kind: str, ids: List[int]) -> Dict[int, dict]:
+def _resolve(db: Session, kind: str, ids: List[int], viewer_id: Optional[int] = None) -> Dict[int, dict]:
     """Підтягує дані матеріалів одного типу одним запитом. Видалені матеріали в результат не потрапляють."""
     out: Dict[int, dict] = {}
     if not ids:
@@ -53,12 +53,16 @@ def _resolve(db: Session, kind: str, ids: List[int]) -> Dict[int, dict]:
                              video=bool(p.youtube_id), thumb=_thumb(p.photo_url, p.youtube_id))
     elif kind == "car":
         for c in db.query(models.Car).filter(models.Car.id.in_(ids)):
+            if c.is_private and c.owner_id != viewer_id:     # приватне авто чужим не показуємо
+                continue
             title = f"{c.make} {c.model}" + (f" {c.year}" if c.year else "")
             bits = [b for b in (c.engine_code, f"{c.mileage} км" if c.mileage else "") if b]
             out[c.id] = dict(title=title, snippet=" · ".join(bits), url=f"car.html?id={c.id}", author=c.owner.name,
                              tag="", timestamp=c.created_at)
     elif kind == "entry":
         for e in db.query(models.CarEntry).filter(models.CarEntry.id.in_(ids)):
+            if e.car.is_private and e.car.owner_id != viewer_id:
+                continue
             out[e.id] = dict(title=e.title, snippet=_clip(e.text), url=f"car.html?id={e.car_id}", author=e.car.owner.name,
                              tag=e.type or "", timestamp=e.timestamp, photo=bool(e.cover), thumb=_thumb(e.cover))
     elif kind == "master":
@@ -93,7 +97,7 @@ def list_bookmarks(
     for r in rows:
         if r.kind in by_kind:
             by_kind[r.kind].append(r.item_id)
-    resolved = {k: _resolve(db, k, ids) for k, ids in by_kind.items()}
+    resolved = {k: _resolve(db, k, ids, user.id) for k, ids in by_kind.items()}
 
     items: List[schemas.BookmarkItem] = []
     dangling: List[int] = []
@@ -127,7 +131,7 @@ def list_bookmarks(
 @router.post("", status_code=201)
 def add_bookmark(data: schemas.BookmarkIn, response: Response,
                  user: models.User = Depends(auth.get_current_user), db: Session = Depends(get_db)):
-    if not _resolve(db, data.kind, [data.item_id]):
+    if not _resolve(db, data.kind, [data.item_id], user.id):
         raise HTTPException(status_code=404, detail="Матеріал не знайдено")
     exists = db.query(models.Bookmark).filter_by(user_id=user.id, kind=data.kind, item_id=data.item_id).first()
     if exists:

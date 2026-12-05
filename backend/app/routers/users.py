@@ -1,3 +1,5 @@
+from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -68,7 +70,8 @@ def _reputation(db: Session, user_id: int) -> int:
 
 
 @router.get("/{name}/profile", response_model=schemas.ProfilePage)
-def get_profile_page(name: str, db: Session = Depends(get_db)):
+def get_profile_page(name: str, db: Session = Depends(get_db),
+                     me: Optional[models.User] = Depends(auth.get_current_user_optional)):
     user = db.query(models.User).filter(models.User.name == name).first()
     if not user:
         raise HTTPException(status_code=404, detail="Користувача не знайдено")
@@ -78,16 +81,18 @@ def get_profile_page(name: str, db: Session = Depends(get_db)):
     def count(model, *conds):
         return db.query(func.count(model.id)).filter(*conds).scalar() or 0
 
-    # авто та записи
-    cars = db.query(models.Car).filter(models.Car.owner_id == uid).order_by(models.Car.created_at.desc()).limit(limit).all()
+    # авто та записи (приватні авто бачить лише власник профілю)
+    own = bool(me and me.id == uid)
+    car_vis = [] if own else [models.Car.is_private == False]  # noqa: E712
+    cars = db.query(models.Car).filter(models.Car.owner_id == uid, *car_vis).order_by(models.Car.created_at.desc()).limit(limit).all()
     entries_by_car = dict(
         db.query(models.CarEntry.car_id, func.count(models.CarEntry.id))
-        .join(models.Car, models.Car.id == models.CarEntry.car_id).filter(models.Car.owner_id == uid)
+        .join(models.Car, models.Car.id == models.CarEntry.car_id).filter(models.Car.owner_id == uid, *car_vis)
         .group_by(models.CarEntry.car_id).all()
     )
     entry_rows = (
         db.query(models.CarEntry, models.Car)
-        .join(models.Car, models.Car.id == models.CarEntry.car_id).filter(models.Car.owner_id == uid)
+        .join(models.Car, models.Car.id == models.CarEntry.car_id).filter(models.Car.owner_id == uid, *car_vis)
         .order_by(models.CarEntry.timestamp.desc()).limit(limit).all()
     )
     entry_scores = votes.scores(db, "entry", [e.id for e, _ in entry_rows])
@@ -116,8 +121,8 @@ def get_profile_page(name: str, db: Session = Depends(get_db)):
     t_scores = votes.scores(db, "topic", tids)
 
     stats = schemas.ProfileStats(
-        cars=count(models.Car, models.Car.owner_id == uid),
-        entries=db.query(func.count(models.CarEntry.id)).join(models.Car, models.Car.id == models.CarEntry.car_id).filter(models.Car.owner_id == uid).scalar() or 0,
+        cars=count(models.Car, models.Car.owner_id == uid, *car_vis),
+        entries=db.query(func.count(models.CarEntry.id)).join(models.Car, models.Car.id == models.CarEntry.car_id).filter(models.Car.owner_id == uid, *car_vis).scalar() or 0,
         questions=count(models.Question, models.Question.author_id == uid),
         answers=count(models.Answer, models.Answer.author_id == uid),
         topics=count(models.Topic, models.Topic.author_id == uid),

@@ -32,16 +32,28 @@ def _entry_out(e: models.CarEntry, score: int, mine: int) -> schemas.CarEntryOut
     )
 
 
-def _car_out(car: models.Car, db: Session, me: Optional[models.User]) -> schemas.CarOut:
+def _car_out(car: models.Car, db: Session, me: Optional[models.User], brief: bool = False) -> schemas.CarOut:
+    if brief:   # для списків: без записів і голосів, лише їх кількість (записи несуть важкі фото)
+        return schemas.CarOut(
+            id=car.id, owner=car.owner.name, make=car.make, model=car.model,
+            engine_code=car.engine_code or "", year=car.year, mileage=car.mileage or 0, photo=car.photo or "",
+            created_at=car.created_at, entries_count=len(car.entries), entries=[], is_private=bool(car.is_private),
+        )
     entries = sorted(car.entries, key=lambda e: e.timestamp, reverse=True)
     ids = [e.id for e in entries]
     sc = votes.scores(db, "entry", ids)
     mine = votes.my_votes(db, me, "entry", ids)
     return schemas.CarOut(
         id=car.id, owner=car.owner.name, make=car.make, model=car.model,
-        engine_code=car.engine_code or "", year=car.year, mileage=car.mileage or 0, created_at=car.created_at,
+        engine_code=car.engine_code or "", year=car.year, mileage=car.mileage or 0, photo=car.photo or "",
+        created_at=car.created_at, entries_count=len(entries), is_private=bool(car.is_private),
         entries=[_entry_out(e, sc.get(e.id, 0), mine.get(e.id, 0)) for e in entries],
     )
+
+
+def _car_visible(car: models.Car, me: Optional[models.User]) -> bool:
+    """Приватне авто бачить лише власник (персонал теж ні; видалити його персонал може, але не переглядати)."""
+    return not car.is_private or bool(me and car.owner_id == me.id)
 
 
 def _load_car(db: Session, car_id: int) -> models.Car:
@@ -61,14 +73,17 @@ def list_cars(
     owner: Optional[str] = None,
     limit: int = Query(30, ge=1, le=100),
     offset: int = Query(0, ge=0),
+    brief: bool = Query(False, description="без записів (швидко): лише лічильник entries_count"),
     db: Session = Depends(get_db),
     me: Optional[models.User] = Depends(auth.get_current_user_optional),
 ):
     q = db.query(models.Car).options(joinedload(models.Car.owner), joinedload(models.Car.entries))
+    q = q.filter(models.Car.is_private == False) if not me else q.filter(  # noqa: E712
+        or_(models.Car.is_private == False, models.Car.owner_id == me.id))  # noqa: E712
     if owner:
         q = q.join(models.User, models.User.id == models.Car.owner_id).filter(models.User.name == owner)
     cars = q.order_by(models.Car.created_at.desc()).offset(offset).limit(limit).all()
-    return [_car_out(c, db, me) for c in cars]
+    return [_car_out(c, db, me, brief) for c in cars]
 
 
 @router.post("", response_model=schemas.CarOut, status_code=201, dependencies=[Depends(car_limiter)])
@@ -80,6 +95,7 @@ def create_car(
     car = models.Car(
         owner_id=current_user.id, make=data.make.strip(), model=data.model.strip(),
         engine_code=(data.engine_code or "").strip(), year=data.year, mileage=data.mileage or 0,
+        photo=data.photo or "", is_private=data.is_private,
     )
     db.add(car)
     db.commit()
@@ -92,7 +108,26 @@ def get_car(
     db: Session = Depends(get_db),
     me: Optional[models.User] = Depends(auth.get_current_user_optional),
 ):
-    return _car_out(_load_car(db, car_id), db, me)
+    car = _load_car(db, car_id)
+    if not _car_visible(car, me):
+        raise HTTPException(status_code=404, detail="Авто не знайдено")
+    return _car_out(car, db, me)
+
+
+@router.patch("/{car_id}", response_model=schemas.CarOut)
+def update_car(
+    car_id: int,
+    data: schemas.CarUpdate,
+    current_user: models.User = Depends(auth.get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Зробити авто приватним (бачить лише власник) або знову публічним."""
+    car = _load_car(db, car_id)
+    if car.owner_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Змінювати авто може лише власник")
+    car.is_private = data.is_private
+    db.commit()
+    return _car_out(_load_car(db, car_id), db, current_user)
 
 
 @router.delete("/{car_id}", status_code=204)
@@ -160,7 +195,7 @@ def vote_entry(
     """vote: 1, -1 або 0 (зняти голос)."""
     car = db.query(models.Car).filter(models.Car.id == car_id).first()
     entry = db.query(models.CarEntry).filter(models.CarEntry.id == entry_id, models.CarEntry.car_id == car_id).first()
-    if not car or not entry:
+    if not car or not entry or car.is_private:
         raise HTTPException(status_code=404, detail="Запис не знайдено")
     if car.owner_id == current_user.id:
         raise HTTPException(status_code=403, detail="За свій запис голосувати не можна")
@@ -182,6 +217,7 @@ def _feed_query(db: Session):
         .join(models.Car, models.Car.id == models.CarEntry.car_id)
         .join(models.User, models.User.id == models.Car.owner_id)
         .outerjoin(score_sq, score_sq.c.tid == models.CarEntry.id)
+        .filter(models.Car.is_private == False)  # noqa: E712  (стрічка показує лише публічні авто)
     )
     return q, score_col
 
@@ -208,6 +244,7 @@ def garage_feed(
     sort: Literal["new", "week", "month", "all"] = "new",
     search: Optional[str] = Query(None, max_length=100),
     tag: Optional[str] = Query(None, max_length=40),
+    following: bool = Query(False, description="лише автори, на яких підписаний користувач"),
     limit: int = Query(30, ge=1, le=100),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
@@ -215,6 +252,11 @@ def garage_feed(
 ):
     """sort=new — за часом; week/month/all — за рейтингом (week/month обмежують період запису)."""
     q, score_col = _feed_query(db)
+    if following:
+        if not me:
+            return []
+        q = q.filter(models.Car.owner_id.in_(
+            db.query(models.AuthorFollow.author_id).filter(models.AuthorFollow.follower_id == me.id)))
     if type:
         q = q.filter(models.CarEntry.type == type)
     if search:
@@ -260,7 +302,9 @@ def build_of_week(
 @garage_router.get("/tags", response_model=List[str])
 def popular_tags(limit: int = Query(20, ge=1, le=50), db: Session = Depends(get_db)):
     """Найчастіші теги серед останніх 500 записів — для фільтра у стрічці."""
-    rows = db.query(models.CarEntry.tags).order_by(models.CarEntry.timestamp.desc()).limit(500).all()
+    rows = (db.query(models.CarEntry.tags).join(models.Car, models.Car.id == models.CarEntry.car_id)
+            .filter(models.Car.is_private == False)  # noqa: E712
+            .order_by(models.CarEntry.timestamp.desc()).limit(500).all())
     counts: dict = {}
     for (tags,) in rows:
         for t in tags or []:
@@ -272,7 +316,8 @@ def popular_tags(limit: int = Query(20, ge=1, le=50), db: Session = Depends(get_
 @garage_router.get("/stats", response_model=schemas.GarageStats)
 def garage_stats(db: Session = Depends(get_db)):
     return schemas.GarageStats(
-        entries=db.query(func.count(models.CarEntry.id)).scalar() or 0,
-        cars=db.query(func.count(models.Car.id)).scalar() or 0,
-        owners=db.query(func.count(func.distinct(models.Car.owner_id))).scalar() or 0,
+        entries=db.query(func.count(models.CarEntry.id)).join(models.Car, models.Car.id == models.CarEntry.car_id)
+        .filter(models.Car.is_private == False).scalar() or 0,  # noqa: E712
+        cars=db.query(func.count(models.Car.id)).filter(models.Car.is_private == False).scalar() or 0,  # noqa: E712
+        owners=db.query(func.count(func.distinct(models.Car.owner_id))).filter(models.Car.is_private == False).scalar() or 0,  # noqa: E712
     )
