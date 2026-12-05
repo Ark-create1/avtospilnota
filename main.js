@@ -16,6 +16,7 @@ const TOKEN_KEY = 'autospilnota_token';
 // Межа «мобільного» режиму в пікселях. Має збігатися з @media (max-width: 900px) у style.css.
 const MOBILE_MAX = 900;
 
+
 class ApiError extends Error {
     constructor(message, status, network) {
         super(message);
@@ -1310,3 +1311,59 @@ document.addEventListener('DOMContentLoaded', () => {
         openMine(a.dataset.mine);
     });
 })();
+
+
+// ====================== Скарги ======================
+// reportBtn(kind, id, author): маленький прапорець. На власному контенті не показується.
+function reportBtn(kind, id, author) {
+    if (author && appState.currentUser && author === appState.currentUser) return '';
+    return `<button type="button" class="report-btn" data-report-kind="${kind}" data-report-id="${id}" aria-label="Поскаржитись" title="Поскаржитись"><i class="ti ti-flag"></i></button>`;
+}
+
+const REPORT_REASONS = [
+    ['spam', 'Спам або реклама'],
+    ['abuse', 'Образи, цькування, агресія'],
+    ['illegal', 'Незаконний або небезпечний вміст'],
+    ['misinfo', 'Неправдива або шкідлива порада'],
+    ['other', 'Інше'],
+];
+
+function openReport(kind, id, what) {
+    if (!appState.isLoggedIn) { showToast('Увійдіть, щоб поскаржитись', 'error'); return; }
+    const ov = document.createElement('div');
+    ov.className = 'rp-ov';
+    ov.innerHTML = `<div class="rp-modal" role="dialog" aria-modal="true" aria-label="Скарга">
+        <h3>Поскаржитись${what ? ': ' + escapeHtml(what) : ''}</h3>
+        <div class="rp-sub">Скаргу побачать модератори. Той, на кого ви скаржитесь, про це не дізнається.</div>
+        ${REPORT_REASONS.map(([v, l], i) => `<label class="rp-reason"><input type="radio" name="rpReason" value="${v}"${i === 0 ? ' checked' : ''}> ${l}</label>`).join('')}
+        <textarea maxlength="500" placeholder="Що саме не так? (необов'язково)"></textarea>
+        <div class="rp-err" hidden></div>
+        <div class="rp-actions"><button type="button" class="rp-cancel">Скасувати</button><button type="button" class="rp-send">Надіслати</button></div>
+    </div>`;
+    const close = () => { ov.remove(); document.removeEventListener('keydown', onKey); };
+    const onKey = (e) => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', onKey);
+    ov.addEventListener('mousedown', (e) => { if (e.target === ov) close(); });
+    ov.querySelector('.rp-cancel').addEventListener('click', close);
+    ov.querySelector('.rp-send').addEventListener('click', async (e) => {
+        const btn = e.currentTarget, err = ov.querySelector('.rp-err');
+        err.hidden = true; btn.disabled = true;
+        try {
+            await api('POST', '/reports', {
+                kind, item_id: parseInt(id, 10),
+                reason: ov.querySelector('input[name="rpReason"]:checked').value,
+                note: ov.querySelector('textarea').value.trim(),
+            });
+            close();
+            showToast('Скаргу надіслано. Дякуємо!');
+        } catch (ex) { err.textContent = ex.message || 'Не вдалося надіслати'; err.hidden = false; btn.disabled = false; }
+    });
+    document.body.appendChild(ov);
+}
+
+document.addEventListener('click', (e) => {
+    const b = e.target.closest && e.target.closest('.report-btn');
+    if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    openReport(b.dataset.reportKind, b.dataset.reportId, b.dataset.reportWhat || '');
+});
