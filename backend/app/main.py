@@ -6,7 +6,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .database import Base, engine
 from . import models  # noqa: F401  (реєструє моделі для create_all / Alembic)
-from .routers import auth, users, questions, topics, cars, masters, chat, admin, bookmarks, friends, dm
+from .routers import auth, users, questions, topics, cars, masters, chat, admin, bookmarks, friends, dm, follows, blocks, reports
 
 IS_DEV = os.environ.get("AUTOSPILNOTA_ENV") == "dev"
 
@@ -59,6 +59,12 @@ def _dev_upgrade_schema():
                     conn.execute(text("ALTER TABLE chat_rooms ADD COLUMN is_private BOOLEAN NOT NULL DEFAULT 0"))
     except Exception as e:
         print("[dev] Не вдалося додати колонки кімнат користувачів:", e)
+    try:  # приватні авто (на продакшені це міграція 0010)
+        if "cars" in insp.get_table_names() and "is_private" not in {c["name"] for c in insp.get_columns("cars")}:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE cars ADD COLUMN is_private BOOLEAN NOT NULL DEFAULT 0"))
+    except Exception as e:
+        print("[dev] Не вдалося додати cars.is_private:", e)
     try:  # фото авто (на продакшені це міграція 0006)
         if "cars" in insp.get_table_names() and "photo" not in {c["name"] for c in insp.get_columns("cars")}:
             with engine.begin() as conn:
@@ -99,7 +105,7 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type"],
 )
 
-for r in (auth.router, users.router, questions.router, topics.router, cars.router, cars.garage_router, masters.router, chat.router, admin.router, bookmarks.router, friends.router, dm.router):
+for r in (auth.router, users.router, questions.router, topics.router, cars.router, cars.garage_router, masters.router, chat.router, admin.router, bookmarks.router, friends.router, dm.router, follows.router, blocks.router, reports.router):
     app.include_router(r)
 
 

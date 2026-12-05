@@ -138,6 +138,7 @@ class Car(Base):
     mileage = Column(Integer, default=0)
     photo = Column(Text, default="")   # головне фото авто (URL або стиснене зображення data:image/)
     created_at = Column(BigInteger, default=now_ms)
+    is_private = Column(Boolean, default=False, server_default=false(), nullable=False)   # приватне авто бачить лише власник
 
     owner = relationship("User", back_populates="cars")
     entries = relationship("CarEntry", back_populates="car", cascade="all, delete-orphan")
@@ -185,7 +186,7 @@ class ChatRoom(Base):
     description = Column(String(200), default="")
     icon = Column(String(40), default="ti-hash")                         # назва іконки Tabler
     position = Column(Integer, default=0)                                # порядок у списку
-    read_only = Column(Boolean, default=False, server_default=false())   # писати можуть лише модератори й власник
+    read_only = Column(Boolean, default=False, server_default=false(), nullable=False)   # писати можуть лише модератори й власник
     created_at = Column(BigInteger, default=now_ms)
     # Кімнати користувачів: owner_id заповнений (системні кімнати мають NULL). Закрита кімната видна лише учасникам.
     owner_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
@@ -205,6 +206,51 @@ class ChatRoomMember(Base):
     created_at = Column(BigInteger, default=now_ms)
 
     user = relationship("User", foreign_keys=[user_id])
+
+
+class AuthorFollow(Base):
+    """Підписка на автора: стрічка гаража «Підписки» показує записи тих, на кого підписаний користувач."""
+    __tablename__ = "author_follows"
+    __table_args__ = (UniqueConstraint("follower_id", "author_id", name="uq_author_follow"),)
+
+    id = Column(Integer, primary_key=True)
+    follower_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    author_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_at = Column(BigInteger, default=now_ms)
+
+
+class UserBlock(Base):
+    """Користувач blocker заблокував blocked: дружба видаляється, запитів у друзі більше немає,
+    повідомлень blocked у чатах blocker не бачить."""
+    __tablename__ = "user_blocks"
+    __table_args__ = (UniqueConstraint("blocker_id", "blocked_id", name="uq_user_block"),)
+
+    id = Column(Integer, primary_key=True)
+    blocker_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    blocked_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_at = Column(BigInteger, default=now_ms)
+
+
+class Report(Base):
+    """Скарга на контент або користувача. Знімок (автор, уривок, посилання) зберігається, бо оригінал можуть видалити."""
+    __tablename__ = "reports"
+
+    id = Column(Integer, primary_key=True)
+    reporter_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    kind = Column(String(20), nullable=False)        # question|answer|topic|post|chat|entry|master|car|user
+    item_id = Column(Integer, nullable=False)
+    reason = Column(String(20), nullable=False)      # spam|abuse|illegal|misinfo|other
+    note = Column(Text, default="")
+    status = Column(String(12), default="open", nullable=False, index=True)   # open | resolved | dismissed
+    author_id = Column(Integer, nullable=True)       # автор контенту на момент скарги (без FK, знімок)
+    author_name = Column(String(60), default="")
+    snippet = Column(String(300), default="")
+    link = Column(String(160), default="")
+    created_at = Column(BigInteger, default=now_ms)
+    resolved_by = Column(String(60), default="")
+    resolved_at = Column(BigInteger, nullable=True)
+
+    reporter = relationship("User", foreign_keys=[reporter_id])
 
 
 class ChatMessage(Base):

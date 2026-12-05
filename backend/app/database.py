@@ -7,9 +7,13 @@ from sqlalchemy.orm import sessionmaker, DeclarativeBase
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATABASE_URL = os.environ.get("DATABASE_URL", f"sqlite:///{os.path.join(BASE_DIR, 'app.db')}")
 
-# Деякі хостинги (Heroku, Railway) віддають адресу у вигляді postgres://, а SQLAlchemy потрібне postgresql://
+# Деякі хостинги (Heroku, Railway) віддають адресу у вигляді postgres://, а SQLAlchemy потрібне postgresql://.
+# Драйвер вказуємо явно (psycopg2): без нього різні версії SQLAlchemy обирають різні драйвери (psycopg2 або psycopg 3),
+# і застосунок міг би не стартувати на хостингу через відсутній модуль.
 if DATABASE_URL.startswith("postgres://"):
     DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
+if DATABASE_URL.startswith("postgresql://"):
+    DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+psycopg2://", 1)
 
 is_sqlite = DATABASE_URL.startswith("sqlite")
 connect_args = {"check_same_thread": False} if is_sqlite else {}

@@ -316,8 +316,13 @@ class CarCreate(BaseModel):
     year: Optional[int] = Field(default=None, ge=1900, le=2100)
     mileage: Optional[int] = Field(default=0, ge=0, le=5_000_000)
     photo: Optional[str] = ""
+    is_private: bool = False
 
     _v_photo = field_validator("photo")(lambda cls, v: _check_image(v))
+
+
+class CarUpdate(BaseModel):
+    is_private: bool
 
 
 class CarEntryCreate(BaseModel):
@@ -371,6 +376,7 @@ class CarOut(BaseModel):
     photo: str = ""
     created_at: int
     entries_count: int = 0
+    is_private: bool = False
     entries: List[CarEntryOut] = []
 
 
@@ -528,6 +534,39 @@ class AuditOut(BaseModel):
     target_id: int
     detail: str
     timestamp: int
+
+
+# ---------- Скарги й блокування ----------
+ReportKind = Literal["question", "answer", "topic", "post", "chat", "entry", "master", "car", "user"]
+ReportReason = Literal["spam", "abuse", "illegal", "misinfo", "other"]
+
+
+class ReportCreate(BaseModel):
+    kind: ReportKind
+    item_id: int = Field(ge=1)
+    reason: ReportReason
+    note: str = Field("", max_length=500)
+
+
+class ReportOut(BaseModel):
+    id: int
+    kind: str
+    item_id: int
+    reason: str
+    note: str
+    status: str
+    reporter: str
+    author: str
+    snippet: str
+    link: str
+    created_at: int
+    resolved_by: str = ""
+    resolved_at: Optional[int] = None
+    same_target: int = 1     # скільки відкритих скарг на цей самий об'єкт
+
+
+class ReportResolve(BaseModel):
+    resolution: Literal["resolved", "dismissed"]
 
 
 # ---------- Збережене ----------
