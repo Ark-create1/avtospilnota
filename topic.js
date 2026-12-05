@@ -200,6 +200,7 @@ function renderPosts(posts) {
                         <button class="reply-action-btn" data-quote="${p.id}">
                             <i class="ti ti-quote"></i> Цитувати
                         </button>
+                        ${reportBtn('post', p.id, p.author)}
                         ${bmBtn('post', p.id)}
                     </div>
                 </div>

@@ -141,8 +141,8 @@ function renderProfile() {
     const settingsTabBtn = document.getElementById('settingsTabBtn');
     if (isOwn) {
         ownerActions.innerHTML = `
-            <button class="btn-ghost" id="profileEditBtn" style="font-size:13px; padding:7px 14px;"><i class="ti ti-edit"></i> Редагувати</button>
-            <a href="garage.html" class="btn-red" style="font-size:13px; padding:7px 14px; text-decoration:none; display:inline-flex; align-items:center; gap:5px;">
+            <button class="btn-ghost" id="profileEditBtn" style="font-size:13px; padding:7px 14px; white-space:nowrap;"><i class="ti ti-edit"></i> Редагувати</button>
+            <a href="garage.html" class="btn-red" style="font-size:13px; padding:7px 14px; text-decoration:none; display:inline-flex; align-items:center; gap:5px; white-space:nowrap;">
                 <i class="ti ti-car-plus"></i> Додати авто
             </a>
         `;
@@ -159,6 +159,9 @@ function renderProfile() {
     renderAnswersTab(profile.answers, st.answers);
     renderTopicsTab(profile.topics, st.topics);
     renderAdminCard();
+    renderFriendCodeCard();
+    renderFollowButton();
+    renderBlockReportRow();
 }
 
 function switchTab(tab) {
@@ -184,7 +187,110 @@ function truncatedNote(total, shown) {
 
 // Картка персоналу: видна тільки на власному профілі власника чи модератора. Роль може прийти пізніше за профіль,
 // тому картка малюється й після події autospilnota:auth.
-document.addEventListener('autospilnota:auth', () => renderAdminCard());
+document.addEventListener('autospilnota:auth', () => { renderAdminCard(); renderFriendCodeCard(); renderFollowButton(); renderBlockReportRow(); });
+
+// «Поскаржитись» і «Заблокувати» на чужому профілі
+async function renderBlockReportRow() {
+    const old = document.getElementById('profileSafety');
+    if (old) old.remove();
+    const anchor = document.getElementById('profileBio');
+    if (typeof profile === 'undefined' || !profile || isOwn || !appState.isLoggedIn || !anchor) return;
+    let blocked = false;
+    try { blocked = (await api('GET', '/blocks')).includes(viewedUser); } catch (e) { return; }
+    if (document.getElementById('profileSafety')) return;
+    const row = document.createElement('div');
+    row.id = 'profileSafety';
+    row.style.cssText = 'margin-top:10px; display:flex; gap:8px; flex-wrap:wrap;';
+    const st = 'padding:6px 12px; border-radius:10px; border:1px solid var(--border-strong); background:var(--bg-card); color:var(--text-muted); cursor:pointer; font:inherit; font-size:12.5px;';
+    row.innerHTML = `<button type="button" id="psReport" style="${st}"><i class="ti ti-flag"></i> Поскаржитись</button>` +
+        `<button type="button" id="psBlock" style="${st}"></button>`;
+    const paint = () => { row.querySelector('#psBlock').innerHTML = blocked ? '<i class="ti ti-user-check"></i> Розблокувати' : '<i class="ti ti-ban"></i> Заблокувати'; };
+    paint();
+    row.querySelector('#psReport').addEventListener('click', () => openReport('user', profile.user.id, viewedUser));
+    row.querySelector('#psBlock').addEventListener('click', async (e) => {
+        if (!blocked && !confirm(`Заблокувати ${viewedUser}? Дружбу буде розірвано, а повідомлень цієї людини в чатах ви не побачите.`)) return;
+        const sbtn = e.currentTarget;
+        sbtn.disabled = true;
+        try {
+            await api(blocked ? 'DELETE' : 'PUT', `/blocks/${encodeURIComponent(viewedUser)}`);
+            blocked = !blocked;
+            paint();
+            showToast(blocked ? 'Користувача заблоковано' : 'Користувача розблоковано');
+            renderFollowButton();
+        } catch (err) { showToast(err.message, 'error'); }
+        sbtn.disabled = false;
+    });
+    const follow = document.getElementById('profileFollow');
+    (follow || anchor).insertAdjacentElement('afterend', row);
+}
+
+// «Підписатися» на автора: його публічні записи з'являться у вкладці «Підписки» гаража
+async function renderFollowButton() {
+    const old = document.getElementById('profileFollow');
+    if (old) old.remove();
+    const anchor = document.getElementById('profileBio');
+    if (typeof profile === 'undefined' || !profile || isOwn || !appState.isLoggedIn || !anchor) return;
+    let following = false;
+    try { following = (await api('GET', '/follows')).includes(viewedUser); } catch (e) { return; }
+    if (document.getElementById('profileFollow')) return;
+    const btn = document.createElement('button');
+    btn.id = 'profileFollow';
+    btn.type = 'button';
+    btn.style.cssText = 'margin-top:12px; padding:8px 16px; border-radius:10px; border:1px solid var(--red); cursor:pointer; font:inherit; font-size:13px; font-weight:600;';
+    const paint = () => {
+        btn.innerHTML = following ? '<i class="ti ti-check"></i> Ви підписані' : '<i class="ti ti-bell-plus"></i> Підписатися';
+        btn.style.background = following ? 'var(--bg-card)' : 'var(--red)';
+        btn.style.color = following ? 'var(--red)' : '#fff';
+    };
+    paint();
+    btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        try {
+            await api(following ? 'DELETE' : 'PUT', `/follows/${encodeURIComponent(viewedUser)}`);
+            following = !following;
+            paint();
+            showToast(following ? 'Тепер ви стежите за записами цього автора' : 'Підписку скасовано');
+        } catch (e) { showToast(e.message, 'error'); }
+        btn.disabled = false;
+    });
+    anchor.insertAdjacentElement('afterend', btn);
+}
+
+// Секретний код друга на власному профілі (бачить лише власник; за замовчуванням сховано)
+async function renderFriendCodeCard() {
+    const old = document.getElementById('profileFriendCode');
+    if (old) old.remove();
+    const anchor = document.getElementById('profileBio');
+    if (typeof profile === 'undefined' || !profile || !isOwn || !appState.isLoggedIn || !anchor) return;
+    let code = '';
+    try { code = (await api('GET', '/friends/code')).code || ''; } catch (e) { return; }
+    if (!code || document.getElementById('profileFriendCode')) return;
+    const box = document.createElement('div');
+    box.id = 'profileFriendCode';
+    box.style.cssText = 'margin-top:14px; padding:12px 14px; border:1px solid var(--border); border-radius:12px; background:var(--bg-card);';
+    box.innerHTML = `
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <b style="font-size:13px;"><i class="ti ti-key"></i> Ваш код друга</b>
+            <span id="pfcText" style="font-family:monospace; font-size:15px; letter-spacing:.04em;">AS-••••-••••</span>
+            <button type="button" id="pfcShow" style="font-size:12px; padding:4px 10px; border:1px solid var(--border); border-radius:8px; background:var(--bg); color:var(--text); cursor:pointer; font-family:inherit;">Показати</button>
+            <button type="button" id="pfcCopy" style="font-size:12px; padding:4px 10px; border:1px solid var(--border); border-radius:8px; background:var(--bg); color:var(--text); cursor:pointer; font-family:inherit;">Копіювати</button>
+        </div>
+        <div style="font-size:11px; color:var(--text-hint); margin-top:6px;">Видно лише вам. Передайте код тому, кого хочете додати в друзі. Замінити код можна на сторінці «Друзі».</div>`;
+    anchor.insertAdjacentElement('afterend', box);
+    let shown = false;
+    box.querySelector('#pfcShow').addEventListener('click', (e) => {
+        shown = !shown;
+        box.querySelector('#pfcText').textContent = shown ? code : 'AS-••••-••••';
+        e.currentTarget.textContent = shown ? 'Сховати' : 'Показати';
+    });
+    box.querySelector('#pfcCopy').addEventListener('click', async () => {
+        try {
+            if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(code);
+            else { const ta = document.createElement('textarea'); ta.value = code; ta.style.cssText = 'position:fixed;opacity:0;'; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
+            showToast('Код скопійовано');
+        } catch (e) { showToast('Не вдалося скопіювати', 'error'); }
+    });
+}
 
 async function renderAdminCard() {
     const old = document.getElementById('profileAdminCard');

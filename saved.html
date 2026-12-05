@@ -23,8 +23,8 @@
     border: 1px solid var(--border); background: var(--bg-card); color: inherit; font: inherit; font-size: 13px; cursor: pointer;
   }
   .saved-tab .n { color: var(--text-hint); font-size: 12px; }
-  .saved-tab.active { background: #1a1a1a; border-color: #1a1a1a; color: var(--on-text); }
-  .saved-tab.active .n { color: rgba(255,255,255,0.7); }
+  .saved-tab.active { background: var(--text); border-color: var(--text); color: var(--on-text); }
+  .saved-tab.active .n { color: var(--on-text); opacity: .7; }
   .saved-tab.zero:not(.active) { opacity: .55; }
   .saved-list { display: flex; flex-direction: column; gap: 10px; }
   .saved-card {

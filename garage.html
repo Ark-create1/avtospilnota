@@ -32,7 +32,14 @@
   .type-tabs { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; }
   .type-tabs::-webkit-scrollbar { display: none; }
 
-  /* ---- Мої авто ---- */
+  /* ---- Мої авто: окрема вкладка поруч з Усе / Ремонт / Тюнінг / Проєкти ---- */
+  #myCars { display: none; }
+  body.garage-mine #myCars { display: block; }
+  body.garage-mine #buildOfWeek, body.garage-mine .garage-toolbar, body.garage-mine #tagFilters, body.garage-mine #garageList { display: none; }
+  body.garage-mine .my-cars { flex-wrap: wrap; overflow: visible; }
+  .car-private { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.45; cursor: pointer; }
+  .car-private input { margin-top: 3px; }
+  .my-cars-empty { color: var(--text-hint); font-size: 14px; padding: 24px 0; text-align: center; }
   .my-cars-head { font-family: 'Unbounded', sans-serif; font-size: 13px; margin: 4px 0 8px; }
   .my-cars { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 6px; scrollbar-width: none; }
   .my-cars::-webkit-scrollbar { display: none; }
@@ -57,6 +64,12 @@
     border-radius: 18px 18px 0 0; transform: translateY(100%);
   }
   #carModal.show .modal-content { transform: translateY(0); }
+  /* на ПК форма по центру, на телефоні лишається нижньою панеллю (зручно великим пальцем) */
+  @media (min-width: 901px) {
+    #carModal { align-items: center; padding: 20px; }
+    #carModal .modal-content { border-radius: 18px; max-height: 90vh; transform: translateY(24px); }
+    #carModal.show .modal-content { transform: translateY(0); }
+  }
   #carModal .modal-body { overflow-y: auto; gap: 10px; padding: 14px 18px; }
   #carModal .modal-footer { padding: 10px 18px calc(12px + env(safe-area-inset-bottom, 0px)); }
   .car-photo-btn {
@@ -280,6 +293,8 @@
 
     <div class="type-tabs" id="typeFilters">
       <button class="type-tab active" data-type="all">Усе</button>
+      <button class="type-tab" data-type="mine">🚗 Мої авто</button>
+      <button class="type-tab" data-type="following">⭐ Підписки</button>
       <button class="type-tab" data-type="repair">🔧 Ремонт</button>
       <button class="type-tab" data-type="tuning">⚡ Тюнінг</button>
       <button class="type-tab" data-type="project">🚀 Проєкти</button>
@@ -326,6 +341,7 @@
         <input type="number" id="carYear" placeholder="Рік" inputmode="numeric">
         <input type="number" id="carMileage" placeholder="Пробіг, км" inputmode="numeric">
       </div>
+      <label class="car-private"><input type="checkbox" id="carPrivate"><span><b>Приватне авто.</b> Бачу лише я: його немає в стрічці, пошуку й моєму публічному профілі. Змінити можна будь-коли на сторінці авто.</span></label>
       <div class="car-form-note"><i class="ti ti-info-circle"></i><span>Документи й відео авто додамо пізніше, коли з'явиться сховище файлів. Записи про ремонти й фото робіт додаються на сторінці авто.</span></div>
     </div>
     <div class="modal-footer">

@@ -83,6 +83,10 @@ document.addEventListener('DOMContentLoaded', () => {
             typeContainer.querySelectorAll('.type-tab').forEach(b => b.classList.remove('active'));
             btn.classList.add('active');
             currentType = btn.dataset.type;
+            const mine = currentType === 'mine';
+            document.body.classList.toggle('garage-mine', mine);
+            if (currentType === 'following' && !appState.isLoggedIn) showToast('Увійдіть, щоб стежити за авторами', 'error');
+            if (mine) { loadMyCars(); return; }       // вкладка «Мої авто» показує авто, а не стрічку записів
             loadFeed(true);
         });
     }
@@ -167,7 +171,8 @@ async function loadBuildOfWeek() {
 
 function feedQuery(offset) {
     const p = new URLSearchParams({ sort: currentSort, limit: String(PAGE_SIZE), offset: String(offset) });
-    if (currentType !== 'all') p.set('type', currentType);
+    if (currentType === 'following') p.set('following', 'true');
+    else if (currentType !== 'all') p.set('type', currentType);
     if (searchQuery) p.set('search', searchQuery);
     if (activeTag) p.set('tag', activeTag);
     return '/garage/feed?' + p.toString();
@@ -268,16 +273,16 @@ function initCarPhoto() {
 async function loadMyCars() {
     const box = document.getElementById('myCars');
     if (!box) return;
-    if (!appState.isLoggedIn || !appState.currentUser) { box.innerHTML = ''; return; }
+    if (!appState.isLoggedIn || !appState.currentUser) { box.innerHTML = '<div class="my-cars-empty">Увійдіть, щоб побачити свої авто.</div>'; return; }
     try {
         const cars = await api('GET', `/cars?owner=${encodeURIComponent(appState.currentUser)}&brief=true&limit=20`);
         const card = (c) => {
             const img = c.photo && /^(https?:\/\/|data:image\/)/i.test(c.photo)
                 ? `<img src="${escapeHtml(c.photo)}" alt="" loading="lazy" onerror="this.remove()">` : '<i class="ti ti-car"></i>';
-            const sub = [c.year, c.entries_count ? `записів: ${c.entries_count}` : 'без записів'].filter(Boolean).join(' · ');
+            const sub = [c.is_private ? '🔒 приватне' : '', c.year, c.entries_count ? `записів: ${c.entries_count}` : 'без записів'].filter(Boolean).join(' · ');
             return `<a class="my-car" href="car.html?id=${c.id}"><div class="mc-img">${img}</div><b>${escapeHtml(c.make)} ${escapeHtml(c.model)}</b><span>${escapeHtml(sub)}</span></a>`;
         };
-        box.innerHTML = `<div class="my-cars-head">Мої авто</div><div class="my-cars">${cars.map(card).join('')}` +
+        box.innerHTML = `<div class="my-cars">${cars.map(card).join('')}` +
             `<button type="button" class="my-car add" data-action="add-car"><i class="ti ti-plus"></i><b>Додати авто</b></button></div>`;
     } catch (e) {
         box.innerHTML = '';
@@ -296,7 +301,7 @@ async function saveCar() {
     const btn = document.getElementById('saveCarBtn');
     btn.disabled = true;
     try {
-        const car = await api('POST', '/cars', { make, model, engine_code: engineCode, year, mileage, photo: pendingCarPhoto });
+        const car = await api('POST', '/cars', { make, model, engine_code: engineCode, year, mileage, photo: pendingCarPhoto, is_private: !!(document.getElementById('carPrivate') || {}).checked });
         closeCarModal();
         window.location.href = `car.html?id=${car.id}`;
     } catch (e) {

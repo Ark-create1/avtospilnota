@@ -226,6 +226,23 @@ function renderCarHeader(car) {
         `Власник: <a href="profile.html?user=${encodeURIComponent(car.owner)}">${escapeHtml(car.owner)}</a>` +
         (car.created_at ? ` · додано ${timeAgo(car.created_at)}` : '');
 
+    // перемикач приватності бачить лише власник
+    if (appState.isLoggedIn && appState.currentUser === car.owner) {
+        document.getElementById('carMeta').insertAdjacentHTML('beforeend',
+            ` · <button type="button" id="carPrivBtn" style="border:1px solid var(--border); background:var(--bg-card); color:var(--text); border-radius:8px; padding:2px 10px; font:inherit; font-size:12px; cursor:pointer;">` +
+            `${car.is_private ? '🔒 Приватне: показати всім' : '🌐 Публічне: зробити приватним'}</button>`);
+        document.getElementById('carPrivBtn').addEventListener('click', async (e) => {
+            const pbtn = e.currentTarget;
+            pbtn.disabled = true;
+            try {
+                const upd = await api('PATCH', `/cars/${car.id}`, { is_private: !car.is_private });
+                car.is_private = upd.is_private;
+                showToast(upd.is_private ? 'Авто тепер бачите лише ви' : 'Авто знову публічне');
+                renderCarHeader(car);
+            } catch (err) { showToast(err.message, 'error'); pbtn.disabled = false; }
+        });
+    }
+
     renderCarStats(car);
 }
 

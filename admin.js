@@ -12,7 +12,7 @@
     const ROLE_LABEL = { owner: 'Власник', moderator: 'Модератор', user: 'Користувач' };
     const KIND_LABEL = { question: 'Питання', answer: 'Відповіді', topic: 'Теми', post: 'Відповіді в темах', chat: 'Чат' };
     const ACTION_LABEL = { ban: 'Блокування', unban: 'Розблокування', set_role: 'Зміна ролі', delete: 'Видалення',
-        room_create: 'Кімнату створено', room_update: 'Кімнату змінено', room_delete: 'Кімнату видалено', room_order: 'Порядок кімнат' };
+        report_resolved: 'Скаргу розглянуто', report_dismissed: 'Скаргу відхилено', room_create: 'Кімнату створено', room_update: 'Кімнату змінено', room_delete: 'Кімнату видалено', room_order: 'Порядок кімнат' };
 
     const fmt = ts => ts ? new Date(ts).toLocaleString('uk-UA', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
     const isOwner = () => me && me.role === 'owner';
@@ -44,6 +44,7 @@
 
     function shell() {
         const tabs = [['stats', 'Статистика'], ['users', 'Користувачі'], ['content', 'Контент']];
+        tabs.splice(2, 0, ['reports', 'Скарги']);
         if (isOwner()) tabs.push(['rooms', 'Кімнати чату'], ['audit', 'Журнал']);
         root.innerHTML = `
             <div class="adm-head">
@@ -69,6 +70,7 @@
         if (name === 'stats') loadStats();
         else if (name === 'users') loadUsers('');
         else if (name === 'content') loadContent('question');
+        else if (name === 'reports') loadReports();
         else if (name === 'rooms') loadRooms();
         else if (name === 'audit') loadAudit();
     }
@@ -205,6 +207,53 @@
         } catch (e) { list.innerHTML = `<div class="adm-muted">${escapeHtml(e.message)}</div>`; }
     }
 
+    // ---------- Скарги ----------
+    const REASON = { spam: 'Спам', abuse: 'Образи', illegal: 'Незаконне', misinfo: 'Хибна порада', other: 'Інше' };
+    const KIND = { question: 'питання', answer: 'відповідь', topic: 'тема', post: 'допис', chat: 'повідомлення чату', entry: 'запис гаража', master: 'СТО', car: 'авто', user: 'користувач' };
+    const DELETABLE = ['question', 'answer', 'topic', 'post', 'chat', 'entry', 'master'];
+    let reportsView = 'open';
+
+    async function loadReports() {
+        loading();
+        try {
+            const list = await api('GET', `/admin/reports?status=${reportsView}`);
+            const sw = `<div class="adm-actions" style="margin-bottom:10px;">
+                <button type="button" class="btn-ghost adm-btn" data-act="rp-view" data-view="open"${reportsView === 'open' ? ' disabled' : ''}>Відкриті</button>
+                <button type="button" class="btn-ghost adm-btn" data-act="rp-view" data-view="closed"${reportsView === 'closed' ? ' disabled' : ''}>Закриті</button></div>`;
+            if (!list.length) { panel().innerHTML = sw + '<div class="adm-card adm-muted">Скарг немає.</div>'; return; }
+            panel().innerHTML = sw + list.map(r => {
+                const open = r.status === 'open';
+                return `<div class="adm-card">
+                    <div style="font-size:12px;" class="adm-muted">${escapeHtml(KIND[r.kind] || r.kind)} #${r.item_id} · ${escapeHtml(REASON[r.reason] || r.reason)} · ${timeAgo(r.created_at)}${r.same_target > 1 && open ? ` · <b>скарг на це: ${r.same_target}</b>` : ''}</div>
+                    <div style="font-size:14px; margin:6px 0; white-space:pre-line; word-break:break-word;">${escapeHtml(r.snippet || '(порожньо)')}</div>
+                    <div style="font-size:12.5px;" class="adm-muted">Автор: <b>${escapeHtml(r.author || '—')}</b> · скаржиться: ${escapeHtml(r.reporter)}</div>
+                    ${r.note ? `<div style="font-size:13px; margin-top:6px;">«${escapeHtml(r.note)}»</div>` : ''}
+                    ${open ? `<div class="adm-actions" style="margin-top:10px;">
+                        ${r.link ? `<a class="btn-ghost adm-btn" href="${escapeHtml(r.link)}" target="_blank" rel="noopener">Відкрити</a>` : ''}
+                        ${DELETABLE.includes(r.kind) ? `<button type="button" class="btn-ghost adm-btn adm-danger" data-act="rp-delete" data-id="${r.id}" data-kind="${r.kind}" data-item="${r.item_id}">Видалити контент</button>` : ''}
+                        <button type="button" class="btn-ghost adm-btn" data-act="rp-resolve" data-id="${r.id}" data-res="resolved">Розглянуто</button>
+                        <button type="button" class="btn-ghost adm-btn" data-act="rp-resolve" data-id="${r.id}" data-res="dismissed">Відхилити</button>
+                    </div>` : `<div style="font-size:12px; margin-top:6px;" class="adm-muted">${r.status === 'resolved' ? 'Розглянуто' : 'Відхилено'}: ${escapeHtml(r.resolved_by || '')}</div>`}
+                </div>`;
+            }).join('');
+        } catch (e) { failed(e); }
+    }
+
+    async function onReportAction(act, b) {
+        if (act === 'rp-view') { reportsView = b.dataset.view; return loadReports(); }
+        if (act === 'rp-resolve') {
+            await api('POST', `/admin/reports/${b.dataset.id}/resolve`, { resolution: b.dataset.res });
+            showToast('Готово');
+        } else if (act === 'rp-delete') {
+            if (!confirm('Видалити цей контент? Скаргу буде закрито як розглянуту.')) return;
+            try { await api('DELETE', `/admin/content/${b.dataset.kind}/${b.dataset.item}`); }
+            catch (e) { if (!/Не знайдено/.test(e.message || '')) throw e; }   // уже видалено: просто закриваємо скаргу
+            await api('POST', `/admin/reports/${b.dataset.id}/resolve`, { resolution: 'resolved' });
+            showToast('Контент видалено');
+        }
+        loadReports();
+    }
+
     // ---------- Кімнати чату (лише власник; те саме, що робив tools.chat_rooms у консолі) ----------
     let roomList = [];
     const val = (sel) => (document.querySelector(sel) || {}).value || '';
@@ -295,6 +344,10 @@
         const b = e.target.closest('button[data-act]');
         if (!b) return;
         const act = b.dataset.act, id = parseInt(b.dataset.id, 10);
+        if (act.startsWith('rp-')) {
+            try { await onReportAction(act, b); } catch (err) { showToast(err.message, 'error'); }
+            return;
+        }
         if (act.startsWith('room-')) {
             try { await onRoomAction(act, b.dataset.slug, b); } catch (err) { showToast(err.message, 'error'); }
             return;

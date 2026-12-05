@@ -317,7 +317,7 @@
 
   .master-popup { font-family: 'Manrope', sans-serif; min-width: 200px; }
   .master-popup .mp-name { font-family: 'Unbounded', sans-serif; font-size: 13px; font-weight: 600; margin-bottom: 4px; }
-  .master-popup .mp-addr { font-size: 12px; color: #666; margin-bottom: 4px; }
+  .master-popup .mp-addr { font-size: 12px; color: var(--text-muted); margin-bottom: 4px; }
   .master-popup .mp-phone { font-size: 12px; margin-bottom: 6px; }
   .master-popup .mp-desc { font-size: 12px; line-height: 1.5; margin-top: 6px; }
   .master-popup .mp-tags { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
@@ -346,9 +346,10 @@
     width: min(460px, calc(100vw - 24px)); transform: translate(-50%, 130%);
     background: var(--bg-card); border-radius: 16px; padding: 16px 16px 14px;
     box-shadow: 0 10px 40px rgba(0,0,0,0.25); font-family: 'Manrope', sans-serif;
-    transition: transform .22s ease; max-height: 55vh; overflow-y: auto;
+    transition: transform .22s ease, visibility 0s linear .22s; max-height: 55vh; overflow-y: auto;
+    visibility: hidden; pointer-events: none;
   }
-  .master-card.show { transform: translate(-50%, 0); }
+  .master-card.show { transform: translate(-50%, 0); visibility: visible; pointer-events: auto; transition: transform .22s ease; }
   .master-card .mp-name { font-family: 'Unbounded', sans-serif; font-size: 14px; font-weight: 600; margin: 0 28px 6px 0; }
   .master-card .mp-addr { font-size: 13px; color: var(--text-hint); margin-bottom: 4px; }
   .master-card .mp-phone { font-size: 13px; margin-bottom: 4px; }
@@ -398,6 +399,21 @@
     }
     /* картка СТО стоїть над нижньою навігацією */
     .master-card { bottom: calc(env(safe-area-inset-bottom, 0px) + 70px); }
+
+    /* Пошук і «Додати СТО» на телефоні: один компактний рядок замість половини екрана */
+    .masters-flyout { top: 8px; left: 60px; width: calc(100vw - 60px - 10px); max-height: calc(100% - 16px); }
+    .flyout-search-box { display: flex; align-items: center; gap: 8px; padding: 8px 10px; }
+    .flyout-search-box .master-search-wrap { flex: 1; min-width: 0; }
+    .flyout-divider, #addMasterManualBtn { display: none !important; }
+    #addMasterBtn { width: 42px !important; min-width: 42px; height: 42px; padding: 0 !important; font-size: 0; flex: 0 0 auto; }
+    #addMasterBtn i { font-size: 20px; margin: 0; }
+    .flyout-body { max-height: 38vh; padding: 10px 12px; }
+    /* кнопки +/- перекривали кнопку «Додати СТО»; на телефоні масштабують жестом */
+    .leaflet-control-zoom { display: none !important; }
+    /* «Знайти СТО поруч» не має налазити на пошук: ставимо над нижньою навігацією */
+    .locate-pill { top: auto; bottom: calc(env(safe-area-inset-bottom, 0px) + 58px + 84px); }   /* над кнопкою чату, не під нею */
+    /* підказки при наведенні на дотиковому екрані залипають після натискання й закривають вміст */
+    .rail-btn::after, .rail-btn::before { display: none !important; }
   }
 </style>
 </head>
@@ -448,7 +464,7 @@
           <input type="text" id="masterSearchInput" class="master-search" placeholder="Назва або адреса...">
         </div>
         <div class="flyout-divider"></div>
-        <button class="btn-red" id="addMasterBtn" style="width:100%; justify-content:center;">
+        <button class="btn-red" id="addMasterBtn" aria-label="Додати СТО" title="Додати СТО" style="width:100%; justify-content:center;">
           <i class="ti ti-map-pin-plus"></i> Додати СТО
         </button>
         <button type="button" id="addMasterManualBtn" style="width:100%; background:none; border:none; color:var(--text-hint); font-size:11px; margin-top:6px; cursor:pointer; text-decoration:underline; font-family:'Manrope',sans-serif;">

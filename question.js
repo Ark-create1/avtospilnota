@@ -104,7 +104,7 @@ function renderQuestion(q) {
         ? `<span class="tag">${escapeHtml(q.category)}</span>`
         : '';
     // Закладка у верхньому правому куті картки, навпроти заголовка питання
-    document.getElementById('qBookmark').innerHTML = bmBtn('question', q.id);
+    document.getElementById('qBookmark').innerHTML = `<span style="display:inline-flex;">${reportBtn('question', q.id, q.author)}${bmBtn('question', q.id)}</span>`;
 }
 
 // Бейдж «Вирішено» і кнопка для автора
@@ -149,7 +149,7 @@ function renderQuestionAnswers(answers) {
                 <div class="q-body">
                     <div class="q-meta" style="margin-bottom:6px; display:flex; align-items:center; gap:4px;">
                         <span><a href="profile.html?user=${encodeURIComponent(a.author)}" style="color:inherit;">${escapeHtml(a.author)}</a> · ${timeAgo(a.timestamp)}</span>
-                        <span style="margin-left:auto;">${bmBtn('answer', a.id)}</span>
+                        <span style="margin-left:auto; display:inline-flex;">${reportBtn('answer', a.id, a.author)}${bmBtn('answer', a.id)}</span>
                     </div>
                     <div style="font-size:14px; line-height:1.6; white-space:pre-line; word-break:break-word;">${escapeHtml(a.text)}</div>
                 </div>

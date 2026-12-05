@@ -170,6 +170,12 @@ function initLocate() {
 
 function startPlacingMode() {
     placingMode = true;
+    // на телефоні панель пошуку закриває пів карти: ховаємо її, щоб було куди натиснути
+    if (window.matchMedia('(max-width: 900px)').matches) {
+        const fb = document.getElementById('flyoutBody');
+        if (fb) fb.classList.remove('show');
+        document.querySelectorAll('.rail-btn').forEach(b => b.classList.remove('active'));
+    }
     document.getElementById('mastersMap').style.cursor = 'crosshair';
     showToast('Клікніть на карті в тому місці, де знаходиться СТО');
 }
@@ -328,6 +334,7 @@ function showMasterCard(m) {
             <a class="primary" href="${route}" target="_blank" rel="noopener"><i class="ti ti-route"></i> Маршрут</a>
             ${tel ? `<a href="tel:${tel}"><i class="ti ti-phone"></i> Подзвонити</a>` : ''}
             ${bmBtn('master', m.id)}
+            ${reportBtn('master', m.id, m.added_by)}
         </div>
         ${canDelete(m) ? `<button type="button" class="mp-delete" data-id="${m.id}" style="margin-top:10px; background:none; border:none; color:#A32D2D; font-size:12px; cursor:pointer; padding:0; text-decoration:underline;">Видалити</button>` : ''}
     `;
