@@ -37,7 +37,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 return;
             }
             const btn = e.target.closest('.vote-btn');
-            if (btn) handleVote(btn);
+            if (btn) { handleVote(btn); return; }
+            const card = e.target.closest('.entry-card.blog');
+            if (card && !e.target.closest('a, button, .vote-pill')) window.location.href = `entry.html?id=${card.dataset.entryId}`;
         });
     }
 
@@ -95,6 +97,16 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    // Форма нового запису відкривається вікном по центру
+    const setEntryForm = (open) => document.body.classList.toggle('entry-form-open', !!open);
+    const openBtn = document.getElementById('openEntryForm');
+    if (openBtn) openBtn.addEventListener('click', () => setEntryForm(true));
+    const closeBtn = document.getElementById('closeEntryForm');
+    if (closeBtn) closeBtn.addEventListener('click', () => setEntryForm(false));
+    const overlay = document.getElementById('entryOverlay');
+    if (overlay) overlay.addEventListener('click', () => setEntryForm(false));
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setEntryForm(false); });
+
     const entrySubmit = document.getElementById('entrySubmit');
     if (entrySubmit) {
         entrySubmit.addEventListener('click', async () => {
@@ -131,6 +143,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 document.getElementById('entryCoverFile').value = '';
                 showCoverPreview();
                 showToast('Запис додано');
+                setEntryForm(false);
                 await loadCar();
             } catch (e) {
                 showToast(e.message, 'error');
@@ -165,10 +178,11 @@ async function loadCar() {
 
 // Форма нового запису — лише для власника авто
 function updateOwnerBox() {
-    const box = document.getElementById('addEntryBox');
-    if (!box || !currentCar) return;
+    const openBtn = document.getElementById('openEntryForm');
+    if (!openBtn || !currentCar) return;
     const isOwner = appState.isLoggedIn && appState.currentUser === currentCar.owner;
-    box.style.display = isOwner ? 'block' : 'none';
+    openBtn.style.display = isOwner ? 'inline-flex' : 'none';
+    if (!isOwner) document.body.classList.remove('entry-form-open');
 }
 
 // Один користувач — один голос. Якщо голос уже є, будь-який клік лише знімає його.
@@ -296,22 +310,30 @@ function renderEntries(entries) {
     list.innerHTML = entries.map(e => {
         const type = getEntryType(e);
         const info = ENTRY_TYPES[type];
+        const href = `entry.html?id=${encodeURIComponent(String(e.id))}`;
+        const carName = currentCar ? `${currentCar.make} ${currentCar.model}` : '';
+        const hue = brandHue(carName);
         const cover = isSafeImageUrl(e.cover)
-            ? `<img class="entry-cover" src="${escapeHtml(e.cover)}" alt="" loading="lazy" onerror="this.remove()">`
-            : '';
+            ? `<a class="blog-cover" href="${href}"><img src="${escapeHtml(e.cover)}" alt="" loading="lazy" onerror="this.closest('.blog-cover').remove()"></a>`
+            : `<a class="blog-cover" href="${href}"><div class="blog-ph" style="background:linear-gradient(135deg,hsl(${hue},55%,38%),hsl(${(hue + 40) % 360},60%,26%));"><i class="ti ${info.icon}"></i></div></a>`;
+        const plain = String(e.text || '').replace(/\s+/g, ' ').trim();
+        const excerpt = plain.length > 220 ? plain.slice(0, 220).replace(/\s+\S*$/, '') + '…' : plain;
         return `
-            <article class="entry-card" data-entry-id="${escapeHtml(String(e.id))}">
-                <div class="entry-votecol">${entryVoteHtml(currentCar.id, e)}</div>
-                <div class="entry-main">
-                    ${cover}
+            <article class="entry-card blog" data-entry-id="${escapeHtml(String(e.id))}">
+                ${cover}
+                <div class="blog-body">
                     <div class="entry-head">
                         <span class="type-badge type-${type}"><i class="ti ${info.icon}"></i> ${info.label}</span>
                         <span class="entry-time">${timeAgo(e.timestamp)}</span>
                         ${bmBtn('entry', e.id)}
                     </div>
-                    <h3 class="entry-title">${escapeHtml(e.title)}</h3>
-                    ${e.text ? `<div class="entry-text">${escapeHtml(e.text)}</div>` : ''}
+                    <h3 class="entry-title"><a href="${href}">${escapeHtml(e.title)}</a></h3>
+                    ${excerpt ? `<div class="blog-excerpt">${escapeHtml(excerpt)}</div>` : ''}
                     ${(e.tags || []).length ? `<div class="entry-tags">${e.tags.map(t => `<span class="tag">${escapeHtml(t)}</span>`).join('')}</div>` : ''}
+                    <div class="blog-foot">
+                        ${entryVoteHtml(currentCar.id, e)}
+                        <a class="blog-more" href="${href}">Читати далі →</a>
+                    </div>
                 </div>
             </article>
         `;

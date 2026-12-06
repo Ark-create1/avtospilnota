@@ -279,7 +279,7 @@ function renderMastersList() {
 
     list.innerHTML = masters.map(m => `
         <div class="master-item sidebar-item" data-id="${m.id}">
-            <div class="master-item-icon"><i class="ti ti-tool"></i></div>
+            <div class="master-item-icon" style="background:${masterPin(m).color}; color:#fff;"><i class="ti ${masterPin(m).icon}"></i></div>
             <div>
                 <div class="master-item-name">${escapeHtml(m.name)}</div>
                 <div class="master-item-addr">${escapeHtml(m.address)}</div>
@@ -301,6 +301,39 @@ function renderMastersList() {
     });
 }
 
+// ---- Іконки на карті (у дусі DeepState): кружечок з іконкою за основною спеціалізацією ----
+const SPEC_PINS = [
+    [/двиг/i, 'ti-engine', '#e5484d'],
+    [/електр/i, 'ti-bolt', '#e79d13'],
+    [/акпп|кпп/i, 'ti-manual-gearbox', '#6e56cf'],
+    [/кузов|підвіск/i, 'ti-car-crash', '#3e63dd'],
+    [/шиномонт/i, 'ti-wheel', '#30a46c'],
+    [/маляр|фарб/i, 'ti-spray', '#d6409f'],
+    [/розвал|сходжен/i, 'ti-adjustments-horizontal', '#12a594'],
+    [/діагност/i, 'ti-stethoscope', '#0091ff'],
+];
+function masterPin(m) {
+    for (const s of (m.specialization || [])) {
+        const hit = SPEC_PINS.find(([re]) => re.test(s));
+        if (hit) return { icon: hit[1], color: hit[2] };
+    }
+    return { icon: 'ti-tool', color: '#687076' };
+}
+function masterIcon(m) {
+    const p = masterPin(m);
+    return L.divIcon({
+        className: 'stom-pin-wrap',
+        html: `<div class="stom-pin" style="--c:${p.color}"><i class="ti ${p.icon}"></i></div>`,
+        iconSize: [36, 36], iconAnchor: [18, 18],
+    });
+}
+function highlightMarker(id) {
+    Object.entries(mastersMarkersById).forEach(([mid, mk]) => {
+        const el = mk.getElement && mk.getElement();
+        if (el) el.classList.toggle('stom-sel', String(mid) === String(id));
+    });
+}
+
 function renderMastersOnMap() {
     if (!mastersMarkersLayer) return;
     mastersMarkersLayer.clearLayers();
@@ -308,7 +341,7 @@ function renderMastersOnMap() {
 
     const masters = getFilteredMasters();
     masters.forEach(m => {
-        const marker = L.marker([m.lat, m.lng]).addTo(mastersMarkersLayer);
+        const marker = L.marker([m.lat, m.lng], { icon: masterIcon(m), riseOnHover: true }).addTo(mastersMarkersLayer);
         marker.on('click', () => showMasterCard(m));
         mastersMarkersById[m.id] = marker;
     });
@@ -320,6 +353,7 @@ function showMasterCard(m) {
     const card = document.getElementById('masterCard');
     if (!card || !m) return;
     cardMasterId = m.id;
+    highlightMarker(m.id);
     const tel = m.phone ? String(m.phone).replace(/[^\d+]/g, '') : '';
     const route = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(m.lat + ',' + m.lng)}`;
     card.innerHTML = `
@@ -347,6 +381,7 @@ function hideMasterCard() {
     const card = document.getElementById('masterCard');
     if (card) card.classList.remove('show');
     cardMasterId = null;
+    highlightMarker(null);
 }
 
 async function saveNewMaster() {

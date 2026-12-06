@@ -380,6 +380,17 @@
     .masters-flyout { width: calc(100vw - 52px); }
   }
 
+  /* ── Маркери СТО: кружечок з іконкою за спеціалізацією (у дусі DeepState) ── */
+  .stom-pin-wrap { background: none; border: none; }
+  .stom-pin {
+    width: 36px; height: 36px; border-radius: 50%; background: var(--c, #687076); color: #fff;
+    display: flex; align-items: center; justify-content: center; font-size: 19px;
+    border: 3px solid #fff; box-shadow: 0 2px 8px rgba(0,0,0,.4); box-sizing: border-box;
+    transition: transform .12s ease, box-shadow .12s ease;
+  }
+  .stom-sel .stom-pin { transform: scale(1.3); box-shadow: 0 0 0 4px rgba(229,72,77,.35), 0 3px 12px rgba(0,0,0,.5); }
+  .stom-pin-wrap:hover .stom-pin { transform: scale(1.12); }
+
   /* Фікс висоти карти на телефонах (без нього .layout і .main мають height:auto, і карта з height:100% згортається в 0).
      56px це шапка, 58px нижня навігація. */
   @media (max-width: 900px) {
@@ -400,8 +411,14 @@
     /* картка СТО стоїть над нижньою навігацією */
     .master-card { bottom: calc(env(safe-area-inset-bottom, 0px) + 70px); }
 
+    /* ── Телефон у дусі DeepState: карта на весь екран, кнопки круглі й плавають праворуч, пошук тонкою смугою зверху ── */
+    .masters-rail { left: auto; right: 10px; top: 82px; bottom: auto; width: auto; background: transparent; border: none; padding: 0; gap: 10px; }
+    .rail-mark, .rail-divider { display: none; }
+    .rail-btn { width: 46px; height: 46px; border-radius: 50%; background: var(--bg-card); border: 1px solid var(--border); box-shadow: 0 2px 10px rgba(0,0,0,.3); color: var(--text); font-size: 22px; }
+    .rail-btn.active { background: var(--red); border-color: var(--red); color: #fff; }
+    .masters-flyout { top: 10px; left: 10px; right: 66px; width: auto; max-height: calc(100% - 20px); }
+    .flyout-body { max-height: 46vh; }
     /* Пошук і «Додати СТО» на телефоні: один компактний рядок замість половини екрана */
-    .masters-flyout { top: 8px; left: 60px; width: calc(100vw - 60px - 10px); max-height: calc(100% - 16px); }
     .flyout-search-box { display: flex; align-items: center; gap: 8px; padding: 8px 10px; }
     .flyout-search-box .master-search-wrap { flex: 1; min-width: 0; }
     .flyout-divider, #addMasterManualBtn { display: none !important; }

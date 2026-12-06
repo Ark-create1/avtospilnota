@@ -57,19 +57,13 @@
   .my-car.add i { font-size: 26px; }
   .my-car.add b { padding: 0; }
 
-  /* ---- Форма «Додати авто» як нижня панель ---- */
-  #carModal { align-items: flex-end; padding: 0; background: rgba(0,0,0,0.45); }
+  /* ---- Форма «Додати авто»: вікно по центру на всіх екранах ---- */
+  #carModal { align-items: center; padding: 16px; background: rgba(0,0,0,0.5); }
   #carModal .modal-content {
-    max-width: 560px; width: 100%; margin: 0 auto; max-height: 88vh; display: flex; flex-direction: column;
-    border-radius: 18px 18px 0 0; transform: translateY(100%);
+    max-width: 560px; width: 100%; margin: 0 auto; max-height: 90vh; display: flex; flex-direction: column;
+    border-radius: 18px; transform: translateY(24px);
   }
   #carModal.show .modal-content { transform: translateY(0); }
-  /* на ПК форма по центру, на телефоні лишається нижньою панеллю (зручно великим пальцем) */
-  @media (min-width: 901px) {
-    #carModal { align-items: center; padding: 20px; }
-    #carModal .modal-content { border-radius: 18px; max-height: 90vh; transform: translateY(24px); }
-    #carModal.show .modal-content { transform: translateY(0); }
-  }
   #carModal .modal-body { overflow-y: auto; gap: 10px; padding: 14px 18px; }
   #carModal .modal-footer { padding: 10px 18px calc(12px + env(safe-area-inset-bottom, 0px)); }
   .car-photo-btn {

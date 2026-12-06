@@ -325,6 +325,8 @@ function handleFeedClick(e) {
         else if (action === 'more') loadFeed(false);
         return;
     }
+    const goE = e.target.closest('[data-go-entry]');
+    if (goE) { window.location.href = `entry.html?id=${encodeURIComponent(goE.dataset.goEntry)}`; return; }
     const go = e.target.closest('[data-go-car]');
     if (go) window.location.href = `car.html?id=${encodeURIComponent(go.dataset.goCar)}`;
 }
@@ -469,11 +471,11 @@ function heroHtml(p) {
     const typeInfo = ENTRY_TYPES[p.type] || ENTRY_TYPES.repair;
     return `
         <article class="work-post featured">
-            <div class="hero-media" data-go-car="${p.carId}">${mediaInnerHtml(p, typeInfo)}<div class="hero-shade"></div></div>
+            <div class="hero-media" data-go-entry="${p.id}">${mediaInnerHtml(p, typeInfo)}<div class="hero-shade"></div></div>
             ${votePillHtml(p, typeInfo)}
             <div class="hero-content">
                 <div class="featured-label"><i class="ti ti-trophy"></i> Білд тижня</div>
-                <h2 class="work-post-title hero-title" data-go-car="${p.carId}">${escapeHtml(p.title)}</h2>
+                <h2 class="work-post-title hero-title" data-go-entry="${p.id}">${escapeHtml(p.title)}</h2>
                 <div class="hero-meta">
                     <span class="type-badge type-${p.type}"><i class="ti ${typeInfo.icon}"></i> ${typeInfo.label}</span>
                     <span class="hero-car">${escapeHtml(p.carName)}</span>
@@ -494,7 +496,7 @@ function cardHtml(p) {
         <article class="work-post">
             <div class="work-post-votecol">${votePillHtml(p, typeInfo)}</div>
             <div class="work-post-main">
-                <div class="work-post-media" data-go-car="${p.carId}">
+                <div class="work-post-media" data-go-entry="${p.id}">
                     ${mediaInnerHtml(p, typeInfo)}
                     <span class="type-badge type-${p.type}"><i class="ti ${typeInfo.icon}"></i> ${typeInfo.label}</span>
                 </div>
@@ -503,7 +505,7 @@ function cardHtml(p) {
                         <a href="car.html?id=${p.carId}" class="work-post-car">${escapeHtml(p.carName)}</a>
                         ${p.engineCode ? `<span class="engine-chip">${escapeHtml(p.engineCode)}</span>` : ''}
                     </div>
-                    <div class="work-post-title" data-go-car="${p.carId}">${escapeHtml(p.title)}</div>
+                    <div class="work-post-title" data-go-entry="${p.id}">${escapeHtml(p.title)}</div>
                     ${p.text ? `<div class="work-post-text">${escapeHtml(p.text)}</div>` : ''}
                     ${tags.length ? `<div class="work-post-tags">${tags.map(t => `<span class="tag">${escapeHtml(t)}</span>`).join('')}</div>` : ''}
                 </div>

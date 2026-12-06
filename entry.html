@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<script>(function(){try{var t=localStorage.getItem('autospilnota_theme');if(!t&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches)t='dark';if(t==='dark')document.documentElement.setAttribute('data-theme','dark');}catch(e){}})();</script>
+<title>Допис — АвтоСпільнота</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@400;600;700&family=Manrope:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.44.0/tabler-icons.min.css">
+<link rel="stylesheet" href="style.css">
+<style>
+  .post-main { max-width: 760px; margin: 0 auto; width: 100%; }
+  .back-link { font-size: 13px; color: var(--text-muted); text-decoration: none; display: inline-flex; align-items: center; gap: 4px; margin-bottom: 14px; }
+  .back-link:hover { color: var(--text); }
+  .post { background: var(--bg-card); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; margin-bottom: 20px; }
+  .post-cover { margin: 0; position: relative; background: var(--bg); }
+  .post-cover img { display: block; width: 100%; max-height: 460px; object-fit: cover; }
+  .post-cover-ph { height: 220px; display: flex; align-items: center; justify-content: center; color: rgba(255,255,255,.9); font-size: 54px; }
+  .post-body { padding: 22px 24px 8px; }
+  .post-kicker { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12.5px; color: var(--text-hint); margin-bottom: 10px; }
+  .post-title { font-family: 'Unbounded', 'Manrope', sans-serif; font-size: 26px; line-height: 1.25; margin: 0 0 14px; word-break: break-word; }
+  .post-byline { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-bottom: 16px; border-bottom: 1px solid var(--border); margin-bottom: 18px; font-size: 14px; }
+  .post-byline a { color: inherit; text-decoration: none; }
+  .post-byline .post-author { font-weight: 600; }
+  .post-byline .post-author:hover, .post-carlink:hover { color: var(--red); }
+  .post-avatar { width: 34px; height: 34px; border-radius: 50%; background: var(--red-light); color: var(--red); display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; flex-shrink: 0; }
+  .post-carlink { color: var(--text-muted); }
+  .post-text p { font-size: 16.5px; line-height: 1.75; margin: 0 0 16px; word-break: break-word; }
+  .post-tags { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 18px; }
+  .post-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 14px 24px; border-top: 1px solid var(--border); background: var(--bg); }
+  .post-actions .spacer { flex: 1; }
+  .post-share { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border: 1px solid var(--border-strong); background: var(--bg-card); color: var(--text); border-radius: 10px; cursor: pointer; font: inherit; font-size: 13px; }
+  .post-nav { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 22px; }
+  .post-nav a { display: block; padding: 14px 16px; background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; text-decoration: none; color: inherit; min-width: 0; }
+  .post-nav a:hover { border-color: var(--red); }
+  .post-nav small { display: block; color: var(--text-hint); font-size: 12px; margin-bottom: 4px; }
+  .post-nav b { font-size: 14px; line-height: 1.35; display: block; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .post-nav .next { text-align: right; }
+  .post-more-title { font-size: 17px; font-weight: 700; margin: 6px 0 12px; }
+  .post-more { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; margin-bottom: 30px; }
+  .post-more a { display: block; background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; text-decoration: none; color: inherit; }
+  .post-more a:hover { border-color: var(--red); }
+  .post-more .pm-img { height: 100px; background: var(--bg); } .post-more .pm-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .post-more .pm-b { padding: 10px 12px; font-size: 13.5px; font-weight: 600; line-height: 1.35; }
+  .post-more .pm-b span { display: block; font-weight: 400; font-size: 11.5px; color: var(--text-hint); margin-top: 3px; }
+  .post-error { padding: 50px 20px; text-align: center; color: var(--text-muted); }
+  @media (max-width: 600px) {
+    .post-body { padding: 18px 16px 4px; } .post-title { font-size: 21px; } .post-text p { font-size: 15.5px; }
+    .post-actions { padding: 12px 16px; } .post-cover-ph { height: 160px; } .post-nav { grid-template-columns: 1fr; }
+    .post-nav .next { text-align: left; }
+  }
+</style>
+</head>
+<body>
+
+<!-- HEADER (той самий, що на інших сторінках) -->
+<header class="header">
+  <a href="index.html" class="logo">
+    <span class="logo-icon"><i class="ti ti-steering-wheel" style="color:#fff; font-size:17px;"></i></span>
+    АвтоСпільнота
+  </a>
+  <nav class="header-nav">
+    <a href="index.html">Питання</a>
+    <a href="garage.html">Гараж</a>
+    <a href="masters.html">Майстри</a>
+    <a href="forum.html">Форум</a>
+  </nav>
+  <div class="header-actions">
+    <div class="profile-menu">
+      <button class="btn-ghost" id="authTriggerBtn"><i class="ti ti-user"></i> Увійти</button>
+      <div class="profile-dropdown" id="profileDropdown"></div>
+    </div>
+    <button class="btn-ghost" id="logoutBtn" style="display:none;"><i class="ti ti-logout"></i> Вийти</button>
+  </div>
+</header>
+
+<div class="layout layout-page" style="grid-template-columns: 1fr;">
+  <main class="main post-main">
+    <a href="garage.html" class="back-link" id="backLink"><i class="ti ti-arrow-left"></i> Назад до гаража</a>
+    <article class="post" id="post"><div class="post-error">Завантаження...</div></article>
+    <div id="postNav"></div>
+    <div id="postMore"></div>
+  </main>
+</div>
+
+<!-- Модалка авторизації (та сама, копія з index.html) -->
+<div class="modal" id="authModal">
+  <div class="modal-content">
+    <div class="modal-header">
+      <h3 id="authModalTitle">Увійти в акаунт</h3>
+      <button class="modal-close" id="closeAuthModal">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div class="auth-tabs">
+        <button class="auth-tab active" data-tab="login">Увійти</button>
+        <button class="auth-tab" data-tab="register">Реєстрація</button>
+      </div>
+      <form id="loginForm">
+        <input type="email" id="loginEmail" placeholder="Email адреса" required>
+        <input type="password" id="loginPassword" placeholder="Пароль" required>
+        <button type="button" class="btn-red" id="loginBtn">Увійти</button>
+      </form>
+      <form id="registerForm" style="display: none;">
+        <input type="text" id="registerName" placeholder="Ім'я та Прізвище" required>
+        <input type="email" id="registerEmail" placeholder="Email адреса" required>
+        <input type="password" id="registerPassword" placeholder="Придумайте пароль" required>
+        <button type="button" class="btn-red" id="registerBtn">Зареєструватися</button>
+      </form>
+      <div class="auth-footer">
+        <span id="authHelpText">Немає акаунту?</span>
+        <a href="#" id="switchLink">Зареєструватися</a>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="main.js"></script>
+<script src="entry.js"></script>
+</body>
+</html>
