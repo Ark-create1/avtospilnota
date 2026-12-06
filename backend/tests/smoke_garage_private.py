@@ -52,6 +52,18 @@ ok(sorted(titles(B)) == ["Публічний запис", "Секретний з
 c.patch(f"/cars/{prv['id']}", headers=A, json={"is_private": True})
 ok(titles(B) == ["Публічний запис"], "і знову зникають, коли авто знову приватне")
 
+# ---- сторінка допису (блог) ----
+pub_entry = c.get(f"/cars/{pub['id']}", headers=A).json()["entries"][0]["id"]
+c.post(f"/cars/{pub['id']}/entries", headers=A, json={"type": "repair", "title": "Другий запис", "text": "Абзац 1\n\nАбзац 2"})
+d = c.get(f"/garage/entries/{pub_entry}")
+ok(d.status_code == 200 and d.json()["car_make"] == "Audi" and d.json()["owner"] == "Олег" and d.json()["owner_is_me"] is False, "допис: запис, авто й автор")
+ok(d.json()["next"] and d.json()["next"]["title"] == "Другий запис" and d.json()["prev"] is None, "допис: наступний (новіший) запис є, попереднього нема")
+ok([m["title"] for m in d.json()["more"]] == ["Другий запис"], "допис: «ще записи» без поточного")
+ok(c.get(f"/garage/entries/{pub_entry}", headers=A).json()["owner_is_me"] is True, "власник бачить owner_is_me")
+ok(c.get(f"/garage/entries/{prv_entry}", headers=B).status_code == 404 and c.get(f"/garage/entries/{prv_entry}").status_code == 404, "допис приватного авто для чужих 404")
+ok(c.get(f"/garage/entries/{prv_entry}", headers=A).status_code == 200, "допис приватного авто для власника відкривається")
+ok(c.get("/garage/entries/999999").status_code == 404, "неіснуючий допис 404")
+
 # ---- підписки ----
 ok(c.get("/follows").status_code == 401, "без входу підписки недоступні")
 ok(c.put("/follows/Олег", headers=A).status_code == 400, "на себе підписатися не можна")
@@ -59,7 +71,7 @@ ok(c.put("/follows/Немає", headers=B).status_code == 404, "неіснуюч
 ok(c.put("/follows/Олег", headers=B).status_code == 204 and c.put("/follows/Олег", headers=B).status_code == 204, "підписка (повторна не ламається)")
 ok(c.get("/follows", headers=B).json() == ["Олег"], "список підписок")
 fol = lambda h=None: [e["title"] for e in c.get("/garage/feed?following=true", headers=h or {}).json()]
-ok(fol(B) == ["Публічний запис"], "стрічка «Підписки» показує записи авторів, на яких підписаний")
+ok(sorted(fol(B)) == ["Другий запис", "Публічний запис"], "стрічка «Підписки» показує записи авторів, на яких підписаний")
 ok(fol(C) == [] and fol() == [], "без підписок або без входу вона порожня")
 ok(c.delete("/follows/Олег", headers=B).status_code == 204 and c.get("/follows", headers=B).json() == [] and fol(B) == [], "відписка")
 
