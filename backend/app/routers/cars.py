@@ -204,7 +204,7 @@ def vote_entry(
 
 
 # ====================== Стрічка гаража ======================
-def _feed_query(db: Session):
+def _feed_query(db: Session, public_only: bool = True):
     score_sq = (
         db.query(models.Vote.target_id.label("tid"), func.sum(models.Vote.value).label("score"))
         .filter(models.Vote.target_type == "entry")
@@ -217,8 +217,9 @@ def _feed_query(db: Session):
         .join(models.Car, models.Car.id == models.CarEntry.car_id)
         .join(models.User, models.User.id == models.Car.owner_id)
         .outerjoin(score_sq, score_sq.c.tid == models.CarEntry.id)
-        .filter(models.Car.is_private == False)  # noqa: E712  (стрічка показує лише публічні авто)
     )
+    if public_only:
+        q = q.filter(models.Car.is_private == False)  # noqa: E712  (стрічка показує лише публічні авто)
     return q, score_col
 
 
@@ -321,3 +322,34 @@ def garage_stats(db: Session = Depends(get_db)):
         cars=db.query(func.count(models.Car.id)).filter(models.Car.is_private == False).scalar() or 0,  # noqa: E712
         owners=db.query(func.count(func.distinct(models.Car.owner_id))).filter(models.Car.is_private == False).scalar() or 0,  # noqa: E712
     )
+
+
+@garage_router.get("/entries/{entry_id}", response_model=schemas.EntryDetailOut)
+def entry_detail(
+    entry_id: int,
+    db: Session = Depends(get_db),
+    me: Optional[models.User] = Depends(auth.get_current_user_optional),
+):
+    """Один запис бортжурналу для сторінки допису. Запис приватного авто бачить лише його власник."""
+    q, _ = _feed_query(db, public_only=False)
+    row = q.filter(models.CarEntry.id == entry_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Запис не знайдено")
+    entry, car, owner, _score = row
+    if not _car_visible(car, me):
+        raise HTTPException(status_code=404, detail="Запис не знайдено")
+    base = _feed_out([row], db, me)[0]
+
+    def nav(e):
+        return schemas.EntryNavOut(id=e.id, title=e.title, cover=e.cover or "", type=e.type or "repair", timestamp=e.timestamp)
+
+    siblings = (db.query(models.CarEntry).filter(models.CarEntry.car_id == car.id)
+                .order_by(models.CarEntry.timestamp.desc(), models.CarEntry.id.desc()).all())
+    idx = next((i for i, e in enumerate(siblings) if e.id == entry.id), 0)
+    newer = siblings[idx - 1] if idx > 0 else None
+    older = siblings[idx + 1] if idx + 1 < len(siblings) else None
+    more = [e for e in siblings if e.id != entry.id][:4]
+    return schemas.EntryDetailOut(
+        **base.model_dump(), car_photo=car.photo or "", car_year=car.year,
+        owner_is_me=bool(me and me.id == car.owner_id),
+        prev=nav(older) if older else None, next=nav(newer) if newer else None, more=[nav(e) for e in more])
