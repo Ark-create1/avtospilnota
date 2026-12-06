@@ -355,6 +355,15 @@ class CarEntryOut(BaseModel):
     disliked_by_me: bool = False
 
 
+class EntryNavOut(BaseModel):
+    """Короткий вигляд сусіднього запису (для переходів «попередній/наступний» і «ще записи»)."""
+    id: int
+    title: str
+    cover: str = ""
+    type: str = "repair"
+    timestamp: int
+
+
 class FeedEntryOut(CarEntryOut):
     """Запис бортжурналу разом із даними авто — для стрічки гаража."""
     car_id: int
@@ -362,6 +371,16 @@ class FeedEntryOut(CarEntryOut):
     car_model: str
     engine_code: str = ""
     owner: str
+
+
+class EntryDetailOut(FeedEntryOut):
+    """Сторінка допису: запис + дані авто + сусідні записи того ж авто."""
+    car_photo: str = ""
+    car_year: Optional[int] = None
+    owner_is_me: bool = False
+    prev: Optional[EntryNavOut] = None      # старіший запис цього авто
+    next: Optional[EntryNavOut] = None      # новіший запис цього авто
+    more: List[EntryNavOut] = []            # ще кілька записів цього авто
 
 
 class CarOut(BaseModel):
