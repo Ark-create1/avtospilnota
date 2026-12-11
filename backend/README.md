@@ -79,3 +79,15 @@ python -m tests.smoke_api     # форум, гараж, майстри, чат, 
 - Чат — опитування; WebSocket і кімнати додаються пізніше (формат повідомлень лишається).
 - Немає підтвердження email, відновлення пароля й видалення акаунта (потрібні також для GDPR).
 - Для SQLite нечутливий до регістру пошук кирилиці забезпечено підміною `lower()` у `app/database.py`; на PostgreSQL залежить від локалі бази (потрібна UTF-8).
+
+## Перехід на PostgreSQL (Railway та ін.)
+
+Схема й тести перевірені на справжньому PostgreSQL (міграції 0001–0011, відкат, збіг моделей зі схемою, всі smoke-тести).
+
+1. У змінних сервісу: `DATABASE_URL` (Railway підставляє сам, коли підключений Postgres), `AUTOSPILNOTA_SECRET_KEY`,
+   `AUTOSPILNOTA_CORS_ORIGINS`. `AUTOSPILNOTA_ENV=dev` на проді НЕ ставити.
+2. Команда запуску має спершу накатувати міграції:
+   `alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT`
+3. Перенос даних із SQLite (разова дія, перед цим зробіть копію app.db):
+   `python -m tools.sqlite_to_postgres app.db "postgresql://..."`  (спершу можна з `--dry-run`)
+4. Драйвер `psycopg2-binary` уже в requirements.txt.
