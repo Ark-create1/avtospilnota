@@ -59,6 +59,35 @@ def _dev_upgrade_schema():
                     conn.execute(text("ALTER TABLE chat_rooms ADD COLUMN is_private BOOLEAN NOT NULL DEFAULT 0"))
     except Exception as e:
         print("[dev] Не вдалося додати колонки кімнат користувачів:", e)
+    try:  # партнерські СТО (на продакшені це міграція 0013)
+        if "masters" in insp.get_table_names():
+            mc = {c["name"] for c in insp.get_columns("masters")}
+            with engine.begin() as conn:
+                if "tier" not in mc:
+                    conn.execute(text("ALTER TABLE masters ADD COLUMN tier VARCHAR(10) NOT NULL DEFAULT 'free'"))
+                if "owner_id" not in mc:
+                    conn.execute(text("ALTER TABLE masters ADD COLUMN owner_id INTEGER REFERENCES users(id)"))
+                if "details" not in mc:
+                    conn.execute(text("ALTER TABLE masters ADD COLUMN details JSON"))
+    except Exception as e:
+        print("[dev] Не вдалося додати колонки СТО:", e)
+    try:  # аватар і витрати (на продакшені це міграція 0012)
+        names = insp.get_table_names()
+        adds = []
+        if "users" in names and "avatar" not in {c["name"] for c in insp.get_columns("users")}:
+            adds.append("ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''")
+        if "car_entries" in names:
+            ec = {c["name"] for c in insp.get_columns("car_entries")}
+            for col, ddl in (("cost", "NUMERIC(12, 2)"), ("currency", "VARCHAR(3) NOT NULL DEFAULT 'UAH'"),
+                             ("mileage", "INTEGER"), ("category", "VARCHAR(20) NOT NULL DEFAULT ''"), ("spent_at", "BIGINT"),
+                             ("expense_only", "BOOLEAN NOT NULL DEFAULT 0")):
+                if col not in ec:
+                    adds.append(f"ALTER TABLE car_entries ADD COLUMN {col} {ddl}")
+        with engine.begin() as conn:
+            for stmt in adds:
+                conn.execute(text(stmt))
+    except Exception as e:
+        print("[dev] Не вдалося додати колонки аватара/витрат:", e)
     try:  # приватні авто (на продакшені це міграція 0010)
         if "cars" in insp.get_table_names() and "is_private" not in {c["name"] for c in insp.get_columns("cars")}:
             with engine.begin() as conn:

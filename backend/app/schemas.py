@@ -1,7 +1,7 @@
 """Pydantic-схеми запитів/відповідей."""
 import re
 from typing import Optional, List, Literal
-from pydantic import BaseModel, EmailStr, Field, ConfigDict, field_validator
+from pydantic import BaseModel, EmailStr, Field, ConfigDict, field_validator, model_validator
 
 # Допустиме посилання на зображення: http(s) або data:image (поки фото зберігаються як base64).
 # Це серверна перевірка: фронтенд теж перевіряє, але довіряти лише йому не можна.
@@ -60,10 +60,12 @@ class UserPublic(BaseModel):
     experience: str = ""
     phone: str = ""
     show_phone: bool = False
+    avatar: str = ""
 
 
 class UserProfile(BaseModel):
     """Те, що бачать усі: без email, телефон лише якщо власник дозволив показ."""
+    role: str = "user"
     id: int
     name: str
     is_admin: bool = False
@@ -71,6 +73,7 @@ class UserProfile(BaseModel):
     bio: str = ""
     experience: str = ""
     phone: str = ""
+    avatar: str = ""
 
 
 class ProfileStats(BaseModel):
@@ -325,12 +328,29 @@ class CarUpdate(BaseModel):
     is_private: bool
 
 
+ExpenseCategory = Literal["", "service", "repair", "parts", "tires", "fuel", "insurance", "tuning", "other"]
+ExpenseCurrency = Literal["UAH", "EUR", "USD", "CZK", "PLN"]
+
+
 class CarEntryCreate(BaseModel):
     type: Literal["repair", "tuning", "project"] = "repair"
     title: str = Field(min_length=1, max_length=200)
     text: Optional[str] = Field(default="", max_length=10000)
     cover: Optional[str] = ""
     tags: Optional[List[str]] = Field(default_factory=list, max_length=10)
+    # витрати (необов'язково): сума видна лише власнику авто
+    cost: Optional[float] = Field(default=None, ge=0, le=100_000_000)
+    currency: ExpenseCurrency = "UAH"
+    mileage: Optional[int] = Field(default=None, ge=0, le=5_000_000)
+    category: ExpenseCategory = ""
+    spent_at: Optional[int] = Field(default=None, ge=0)      # дата роботи, мс від 1970
+    expense_only: bool = False                               # швидка витрата: не показувати як допис у блозі/стрічці
+
+    @model_validator(mode="after")
+    def _expense_needs_cost(self):
+        if self.expense_only and self.cost is None:
+            raise ValueError("Для витрати потрібна сума")
+        return self
 
     _v_cover = field_validator("cover")(lambda cls, v: _check_image(v))
 
@@ -353,6 +373,59 @@ class CarEntryOut(BaseModel):
     my_vote: int = 0
     liked_by_me: bool = False
     disliked_by_me: bool = False
+    # лише для власника авто (інакше None/порожньо)
+    cost: Optional[float] = None
+    currency: str = "UAH"
+    mileage: Optional[int] = None
+    category: str = ""
+    spent_at: Optional[int] = None
+
+
+class MonthTotal(BaseModel):
+    month: str          # YYYY-MM
+    total: float = 0
+
+
+class CarExpenseOut(BaseModel):
+    car_id: int
+    name: str
+    total: float
+    count: int
+    min_mileage: Optional[int] = None
+    max_mileage: Optional[int] = None
+    per_1000km: Optional[float] = None      # витрати на 1000 км (за записами з пробігом, якщо проїхано ≥ 1000 км)
+
+
+class ExpenseCurrencyOut(BaseModel):
+    currency: str
+    total: float
+    year_total: float
+    count: int
+    by_category: dict
+    by_month: List[MonthTotal]               # останні 12 місяців, без пропусків
+    per_car: List[CarExpenseOut]
+
+
+class ExpenseItemOut(BaseModel):
+    id: int
+    car_id: int
+    car_name: str
+    title: str
+    cost: float
+    currency: str
+    category: str
+    mileage: Optional[int] = None
+    when: int
+    expense_only: bool = False      # швидка витрата (можна видалити тут), а не допис у блозі
+
+
+class ExpensesOut(BaseModel):
+    currencies: List[ExpenseCurrencyOut]
+    items: List[ExpenseItemOut]
+
+
+class AvatarUpdate(BaseModel):
+    image: str = Field(min_length=20, max_length=160_000)
 
 
 class EntryNavOut(BaseModel):
@@ -410,6 +483,43 @@ class MasterCreate(BaseModel):
     lng: float = Field(ge=-180, le=180)
 
 
+class ServiceItem(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    price: str = Field("", max_length=40)
+
+
+class MasterDetails(BaseModel):
+    """Розширена сторінка партнерського СТО."""
+    about: str = Field("", max_length=1500)
+    phones: List[str] = Field(default_factory=list, max_length=5)
+    website: str = Field("", max_length=200)
+    hours: str = Field("", max_length=300)
+    services: List[ServiceItem] = Field(default_factory=list, max_length=30)
+    telegram: str = Field("", max_length=60)
+    viber: str = Field("", max_length=60)
+    whatsapp: str = Field("", max_length=60)
+
+    @field_validator("phones")
+    @classmethod
+    def _phones(cls, v):
+        out = []
+        for p in v:
+            p = " ".join(str(p).split())
+            if p:
+                if len(p) > 40:
+                    raise ValueError("Номер надто довгий")
+                out.append(p)
+        return out
+
+    @field_validator("website")
+    @classmethod
+    def _site(cls, v):
+        v = (v or "").strip()
+        if v and not re.match(r"^https?://[^\s<>\"']+$", v):
+            raise ValueError("Сайт має починатися з http:// або https://")
+        return v
+
+
 class MasterOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
@@ -422,6 +532,51 @@ class MasterOut(BaseModel):
     lng: float
     added_by: Optional[str] = None
     created_at: int
+    tier: str = "free"
+    rating_avg: Optional[float] = None
+    rating_count: int = 0
+    is_owner: bool = False                      # поточний користувач підтверджений власник цього закладу
+    owner: Optional[str] = None
+    details: Optional[MasterDetails] = None     # лише у партнерських СТО
+
+
+class ReviewCreate(BaseModel):
+    rating: int = Field(ge=1, le=5)
+    text: str = Field("", max_length=1000)
+
+
+class ReviewOut(BaseModel):
+    id: int
+    master_id: int
+    author: str
+    rating: int
+    text: str
+    created_at: int
+    updated_at: int
+    likes: int = 0
+    liked_by_me: bool = False
+    mine: bool = False
+    reply: str = ""
+    reply_at: Optional[int] = None
+
+
+class ReviewsPage(BaseModel):
+    rating_avg: Optional[float] = None
+    rating_count: int = 0
+    distribution: dict = {}                     # {"5": n, ..., "1": n}
+    can_review: bool = True
+    cant_review_reason: str = ""
+    my_review: Optional[ReviewOut] = None
+    reviews: List[ReviewOut] = []
+
+
+class ReviewReply(BaseModel):
+    text: str = Field(min_length=1, max_length=800)
+
+
+class AdminMasterUpdate(BaseModel):
+    tier: Optional[Literal["free", "partner"]] = None
+    owner_name: Optional[str] = Field(default=None, max_length=60)      # "" знімає власника
 
 
 # ---------- Chat ----------
@@ -556,7 +711,7 @@ class AuditOut(BaseModel):
 
 
 # ---------- Скарги й блокування ----------
-ReportKind = Literal["question", "answer", "topic", "post", "chat", "entry", "master", "car", "user"]
+ReportKind = Literal["question", "answer", "topic", "post", "chat", "entry", "master", "car", "user", "review"]
 ReportReason = Literal["spam", "abuse", "illegal", "misinfo", "other"]
 
 

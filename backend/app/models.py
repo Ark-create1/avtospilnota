@@ -1,7 +1,7 @@
 """SQLAlchemy-моделі для АвтоСпільноти."""
 import secrets
 import time
-from sqlalchemy import Column, Integer, BigInteger, Float, String, Text, Boolean, ForeignKey, UniqueConstraint, Index, false
+from sqlalchemy import Column, Integer, BigInteger, Float, Numeric, String, Text, Boolean, ForeignKey, UniqueConstraint, Index, false
 from sqlalchemy.orm import relationship
 from sqlalchemy.types import JSON
 from .database import Base
@@ -44,6 +44,7 @@ class User(Base):
     experience = Column(String(120), default="")
     phone = Column(String(60), default="")
     show_phone = Column(Boolean, default=False)
+    avatar = Column(Text, default="", server_default="", nullable=False)   # стисле фото профілю (data:image/..., ≤ ~100 КБ)
 
     @property
     def is_admin(self) -> bool:
@@ -55,7 +56,7 @@ class User(Base):
     topics = relationship("Topic", back_populates="author", cascade="all, delete-orphan")
     posts = relationship("Post", back_populates="author", cascade="all, delete-orphan")
     cars = relationship("Car", back_populates="owner", cascade="all, delete-orphan")
-    masters = relationship("Master", back_populates="added_by", cascade="all, delete-orphan")
+    masters = relationship("Master", back_populates="added_by", cascade="all, delete-orphan", foreign_keys="Master.added_by_id")
     chat_messages = relationship("ChatMessage", back_populates="author", cascade="all, delete-orphan")
     votes = relationship("Vote", back_populates="user", cascade="all, delete-orphan")
 
@@ -155,6 +156,14 @@ class CarEntry(Base):
     cover = Column(Text, default="")
     tags = Column(JSON, default=list)
     timestamp = Column(BigInteger, default=now_ms)
+    # Витрати (сервісна історія). Суму бачить лише власник авто.
+    cost = Column(Numeric(12, 2), nullable=True)
+    currency = Column(String(3), default="UAH", server_default="UAH", nullable=False)
+    mileage = Column(Integer, nullable=True)                 # пробіг на момент роботи, км
+    category = Column(String(20), default="", server_default="", nullable=False)
+    spent_at = Column(BigInteger, nullable=True)             # дата роботи, яку вказав власник (мс); інакше timestamp
+    # Швидка «Витрата» (заправка, страховка): видно лише у вкладці «Сервісна історія» власника, не в блозі й не в стрічці
+    expense_only = Column(Boolean, default=False, server_default=false(), nullable=False)
 
     car = relationship("Car", back_populates="entries")
 
@@ -172,8 +181,41 @@ class Master(Base):
     lng = Column(Float, nullable=False)
     added_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(BigInteger, default=now_ms)
+    # Партнерське СТО: розширена сторінка (послуги, години, контакти). Статус виставляє лише власник сайту.
+    tier = Column(String(10), default="free", server_default="free", nullable=False)       # free | partner
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)  # підтверджений власник закладу
+    details = Column(JSON, default=dict)
 
-    added_by = relationship("User", back_populates="masters")
+    added_by = relationship("User", back_populates="masters", foreign_keys=[added_by_id])
+    owner = relationship("User", foreign_keys=[owner_id])
+
+
+class MasterReview(Base):
+    """Відгук на СТО: 1-5 зірок і текст, один відгук від людини. Відгуки й рейтинг безкоштовні для всіх СТО."""
+    __tablename__ = "master_reviews"
+    __table_args__ = (UniqueConstraint("master_id", "user_id", name="uq_master_review"),)
+
+    id = Column(Integer, primary_key=True)
+    master_id = Column(Integer, ForeignKey("masters.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    rating = Column(Integer, nullable=False)
+    text = Column(Text, default="")
+    created_at = Column(BigInteger, default=now_ms)
+    updated_at = Column(BigInteger, default=now_ms)
+    reply = Column(Text, default="")                 # відповідь власника закладу
+    reply_at = Column(BigInteger, nullable=True)
+
+    user = relationship("User", foreign_keys=[user_id])
+
+
+class MasterReviewLike(Base):
+    __tablename__ = "master_review_likes"
+    __table_args__ = (UniqueConstraint("review_id", "user_id", name="uq_review_like"),)
+
+    id = Column(Integer, primary_key=True)
+    review_id = Column(Integer, ForeignKey("master_reviews.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_at = Column(BigInteger, default=now_ms)
 
 
 class ChatRoom(Base):
