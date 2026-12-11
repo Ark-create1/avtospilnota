@@ -4,18 +4,19 @@ const appState = {
     isLoggedIn: false,
     currentUser: null,
     // Роль лише для показу пункту «Адмінка» в меню. Справжній доступ перевіряє сервер при кожному запиті.
-    role: 'user'
+    role: 'user',
+    avatar: ''      // фото профілю (data:image/...) або ''
 };
 
 // ====================== API: зв'язок із бекендом ======================
 // Адреса бекенду. Змініть тут (наприклад, на https://api.ваш-домен.com) або задайте
 // window.AUTOSPILNOTA_API / localStorage 'autospilnota_api'.
 // Локально (127.0.0.1/localhost/file://) іде напряму на бекенд, на будь-якій іншій адресі (телефон по Wi-Fi, тунель) через проксі /api на тому ж хості.
-const API_BASE = 'https://avtospilnota-production.up.railway.app';
+const _isLocalHost = ['127.0.0.1', 'localhost', ''].includes(location.hostname);
+const API_BASE = (window.AUTOSPILNOTA_API || localStorage.getItem('autospilnota_api') || (location.protocol.startsWith('http') && !_isLocalHost ? location.origin + '/api' : 'http://127.0.0.1:8000')).replace(/\/$/, '');
 const TOKEN_KEY = 'autospilnota_token';
 // Межа «мобільного» режиму в пікселях. Має збігатися з @media (max-width: 900px) у style.css.
 const MOBILE_MAX = 900;
-
 
 class ApiError extends Error {
     constructor(message, status, network) {
@@ -519,9 +520,10 @@ async function verifySession() {
     if (!getToken()) return;
     try {
         const me = await api('GET', '/auth/me');
-        if (me && me.name && (me.name !== appState.currentUser || (me.role || 'user') !== appState.role)) {
+        if (me && me.name && (me.name !== appState.currentUser || (me.role || 'user') !== appState.role || (me.avatar || '') !== appState.avatar)) {
             appState.currentUser = me.name;
             appState.role = me.role || 'user';
+            appState.avatar = safeAvatar(me.avatar);
             appState.isLoggedIn = true;
             saveAuthState();
             updateAuthUI();
@@ -665,7 +667,7 @@ function updateAuthUI() {
     if (triggerBtn) {
         if (appState.isLoggedIn) {
             triggerBtn.innerHTML = `
-                <span class="header-avatar">${getInitials(appState.currentUser)}</span>
+                <span class="header-avatar"${avatarStyle(appState.avatar)}>${safeAvatar(appState.avatar) ? '' : getInitials(appState.currentUser)}</span>
                 <span class="header-name">${escapeHtml(appState.currentUser.split(' ')[0])}</span>
                 <i class="ti ti-chevron-down" style="font-size:12px;"></i>
             `;
@@ -1367,3 +1369,30 @@ document.addEventListener('click', (e) => {
     e.preventDefault(); e.stopPropagation();
     openReport(b.dataset.reportKind, b.dataset.reportId, b.dataset.reportWhat || '');
 });
+
+
+// ====================== Аватар і гроші (спільні допоміжні) ======================
+// Приймаємо лише справжні data:image/* (сервер теж перевіряє): так у style=""/src="" не потрапить сторонній рядок
+function safeAvatar(a) {
+    return (typeof a === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(a)) ? a : '';
+}
+function avatarStyle(a) {
+    const s = safeAvatar(a);
+    return s ? ` style="background-image:url('${s}'); background-size:cover; background-position:center; color:transparent;"` : '';
+}
+function setMyAvatar(a) {          // після завантаження/видалення фото на сторінці профілю
+    appState.avatar = safeAvatar(a);
+    updateAuthUI();
+}
+
+const CURRENCY_SYMBOLS = { UAH: '₴', EUR: '€', USD: '$', CZK: 'Kč', PLN: 'zł' };
+const EXPENSE_CATEGORIES = {
+    service: ['ТО та обслуговування', '#3e63dd'], repair: ['Ремонт', '#e5484d'], parts: ['Запчастини', '#e79d13'],
+    tires: ['Шини', '#30a46c'], fuel: ['Паливо', '#12a594'], insurance: ['Страхування', '#6e56cf'],
+    tuning: ['Тюнінг', '#d6409f'], other: ['Інше', '#687076'],
+};
+function formatMoney(amount, cur) {
+    const n = Number(amount) || 0;
+    const s = n.toLocaleString('uk-UA', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
+    return `${s}\u00A0${CURRENCY_SYMBOLS[cur] || cur || ''}`;
+}

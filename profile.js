@@ -1,10 +1,10 @@
 // profile.js — профіль користувача. Дані з бекенду:
 //   GET /users/{name}/profile (усе для сторінки одним запитом), GET /users/me, PATCH /users/me
 
-const PROFILE_TABS = ['garage', 'service', 'questions', 'answers', 'topics', 'settings'];
+const PROFILE_TABS = ['garage', 'service', 'activity', 'topics', 'settings'];
 const TAB_PANES = {
-    garage: 'tabPaneGarage', service: 'tabPaneService', questions: 'tabPaneQuestions',
-    answers: 'tabPaneAnswers', topics: 'tabPaneTopics', settings: 'tabPaneSettings'
+    garage: 'tabPaneGarage', service: 'tabPaneService', activity: 'tabPaneActivity',
+    topics: 'tabPaneTopics', settings: 'tabPaneSettings'
 };
 const LIST_LIMIT = 50;   // стільки елементів у кожній вкладці віддає сервер
 
@@ -37,7 +37,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     isOwn = appState.isLoggedIn && appState.currentUser === viewedUser;
     const tabParam = params.get('tab');
-    activeTab = PROFILE_TABS.includes(tabParam) ? tabParam : 'garage';
+    const tabAlias = (tabParam === 'questions' || tabParam === 'answers') ? 'activity' : tabParam;   // старі посилання ?tab=questions|answers
+    activeTab = PROFILE_TABS.includes(tabAlias) ? tabAlias : 'garage';
     if (activeTab === 'settings' && !isOwn) activeTab = 'garage';
 
     // Вкладки перемикаємо без перезавантаження сторінки
@@ -108,7 +109,7 @@ function renderProfile() {
     const u = profile.user;
     const st = profile.stats;
 
-    document.getElementById('profileAvatarLarge').textContent = getInitials(u.name);
+    paintAvatar(u.name, u.avatar);
     document.getElementById('profileName').textContent = u.name;
     document.title = `${u.name} — АвтоСпільнота`;
 
@@ -127,13 +128,15 @@ function renderProfile() {
     document.getElementById('pStatReputation').textContent = st.reputation;
 
     const rank = rankFor(st.reputation);
-    document.getElementById('profileBadgeWrap').innerHTML =
-        `<span class="profile-rank-badge"><i class="ti ${rank.icon}"></i> ${rank.label}${u.is_admin ? ' · Адмін' : ''}</span>`;
+    document.getElementById('profileBadgeWrap').innerHTML = u.role === 'owner'
+        ? `<span class="profile-rank-badge owner"><i class="ti ti-crown"></i> Власник · ${rank.label}</span>`
+        : u.role === 'moderator'
+            ? `<span class="profile-rank-badge moderator"><i class="ti ti-shield-check"></i> Модератор · ${rank.label}</span>`
+            : `<span class="profile-rank-badge"><i class="ti ${rank.icon}"></i> ${rank.label}</span>`;
 
     document.getElementById('tabCountCars').textContent = st.cars;
     document.getElementById('tabCountEntries').textContent = st.entries;
-    document.getElementById('tabCountQuestions').textContent = st.questions;
-    document.getElementById('tabCountAnswers').textContent = st.answers;
+    document.getElementById('tabCountActivity').textContent = (st.questions || 0) + (st.answers || 0);
     document.getElementById('tabCountTopics').textContent = st.topics;
 
     // Дії власника (тільки на своєму профілі)
@@ -368,8 +371,17 @@ function renderGarageTab(cars, total) {
 }
 
 function renderServiceTab(entries, cars, total) {
-    document.getElementById('userSumSpend').textContent = '0 ₴';
     document.getElementById('userSumEntries').textContent = total + ' робіт';
+    const summary = document.getElementById('logbookSummary');
+    const logTitle = document.getElementById('serviceLogTitle');
+    if (isOwn) {                       // власнику замість «0 ₴» показуємо справжній дашборд витрат
+        if (summary) summary.style.display = 'none';
+        if (logTitle) logTitle.style.display = 'block';
+        loadExpenses();
+    } else {                           // чужі гроші не показуємо: лише кількість записів
+        const spend = document.getElementById('userSumSpend');
+        if (spend && spend.closest('.logbook-metric')) spend.closest('.logbook-metric').style.display = 'none';
+    }
 
     const list = document.getElementById('userServiceLogList');
     if (!list) return;
@@ -518,4 +530,187 @@ async function saveSettings() {
     } finally {
         btn.disabled = false;
     }
+}
+
+
+// ====================== Аватар профілю ======================
+function paintAvatar(name, avatar) {
+    const el = document.getElementById('profileAvatarLarge');
+    const safe = safeAvatar(avatar);
+    el.textContent = safe ? '' : getInitials(name);
+    el.style.backgroundImage = safe ? `url('${safe}')` : '';
+    el.style.backgroundSize = 'cover';
+    el.style.backgroundPosition = 'center';
+    document.getElementById('avatarEditBtn').hidden = !isOwn;
+    document.getElementById('avatarDelBtn').hidden = !(isOwn && safe);
+}
+
+// Стискаємо в браузері: квадрат 256×256 по центру, JPEG; сервер приймає до ~120 КБ
+async function avatarFromFile(file) {
+    if (!file || !/^image\//.test(file.type)) throw new Error('Оберіть файл із зображенням');
+    let bmp;
+    try { bmp = await createImageBitmap(file); }
+    catch (e) { throw new Error('Не вдалося прочитати фото. Спробуйте JPEG або PNG'); }
+    const size = 256, canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const s = Math.min(bmp.width, bmp.height);
+    canvas.getContext('2d').drawImage(bmp, (bmp.width - s) / 2, (bmp.height - s) / 2, s, s, 0, 0, size, size);
+    let q = 0.88, url = canvas.toDataURL('image/jpeg', q);
+    while (url.length > 110000 && q > 0.35) { q -= 0.1; url = canvas.toDataURL('image/jpeg', q); }
+    return url;
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    const file = document.getElementById('avatarFile');
+    document.getElementById('avatarEditBtn').addEventListener('click', () => file.click());
+    document.getElementById('profileAvatarLarge').addEventListener('click', () => { if (isOwn) file.click(); });
+    file.addEventListener('change', async () => {
+        const f = file.files && file.files[0];
+        file.value = '';
+        if (!f) return;
+        try {
+            const image = await avatarFromFile(f);
+            const me = await api('PUT', '/users/me/avatar', { image });
+            profile.user.avatar = me.avatar;
+            paintAvatar(profile.user.name, me.avatar);
+            setMyAvatar(me.avatar);
+            showToast('Фото профілю оновлено');
+        } catch (e) { showToast(e.message || 'Не вдалося зберегти фото', 'error'); }
+    });
+    document.getElementById('avatarDelBtn').addEventListener('click', async () => {
+        if (!confirm('Видалити фото профілю?')) return;
+        try {
+            await api('DELETE', '/users/me/avatar');
+            profile.user.avatar = '';
+            paintAvatar(profile.user.name, '');
+            setMyAvatar('');
+        } catch (e) { showToast(e.message, 'error'); }
+    });
+});
+
+// ====================== Сервісна історія: витрати ======================
+let expensesData = null;
+let expCur = null;
+const MONTHS_UK = ['січ', 'лют', 'бер', 'кві', 'тра', 'чер', 'лип', 'сер', 'вер', 'жов', 'лис', 'гру'];
+
+async function loadExpenses() {
+    const box = document.getElementById('expensesDash');
+    if (!box) return;
+    box.innerHTML = '<div class="exp-empty">Завантаження...</div>';
+    try { expensesData = await api('GET', '/garage/expenses'); }
+    catch (e) { box.innerHTML = `<div class="exp-empty">${escapeHtml(e.message || 'Не вдалося завантажити витрати')}</div>`; return; }
+    renderExpenses();
+}
+
+function renderExpenses() {
+    const box = document.getElementById('expensesDash');
+    const d = expensesData;
+    const addBtn = '<button type="button" class="btn-red" id="expAddBtn" style="margin-left:auto;"><i class="ti ti-plus"></i> Витрата</button>';
+    if (!d.currencies.length) {
+        box.innerHTML = `<div class="exp-head"><h3>Витрати на авто</h3>${addBtn}</div>
+            <div class="exp-empty"><i class="ti ti-cash" style="font-size:30px;display:block;margin-bottom:8px;"></i>
+            Записуйте ТО, запчастини, паливо й страховку, і тут з'явиться підсумок: скільки витрачено, на що і скільки коштує 1000 км.<br>
+            <small style="color:var(--text-hint);">Суми бачите лише ви.</small></div>`;
+        document.getElementById('expAddBtn').addEventListener('click', () => openExpenseModal());
+        return;
+    }
+    if (!expCur || !d.currencies.some(c => c.currency === expCur)) expCur = d.currencies[0].currency;
+    const c = d.currencies.find(x => x.currency === expCur);
+    // витрати на 1000 км: за авто, де є пробіг у записах
+    const withKm = c.per_car.filter(p => p.per_1000km !== null);
+    const km = withKm.reduce((s, p) => s + (p.max_mileage - p.min_mileage), 0);
+    const per1000 = km >= 1000 ? withKm.reduce((s, p) => s + p.total, 0) / km * 1000 : null;
+    const catEntries = Object.entries(c.by_category).sort((a, b) => b[1] - a[1]);
+    const maxMonth = Math.max(1, ...c.by_month.map(m => m.total));
+    const items = d.items.filter(i => i.currency === expCur).slice(0, 40);
+
+    box.innerHTML = `
+        <div class="exp-head">
+            <h3>Витрати на авто</h3>
+            ${d.currencies.length > 1 ? d.currencies.map(x => `<button type="button" class="exp-chip${x.currency === expCur ? ' active' : ''}" data-cur="${x.currency}">${CURRENCY_SYMBOLS[x.currency] || x.currency} ${x.currency}</button>`).join('') : ''}
+            ${addBtn}
+        </div>
+        <div class="exp-cards">
+            <div class="exp-card"><b>${formatMoney(c.total, c.currency)}</b><span>Усього витрачено</span></div>
+            <div class="exp-card"><b>${formatMoney(c.year_total, c.currency)}</b><span>За цей рік</span></div>
+            <div class="exp-card"><b>${per1000 !== null ? formatMoney(per1000, c.currency) : '—'}</b><span>На 1000 км${per1000 === null ? ' (потрібен пробіг у 2+ записах, 1000+ км)' : ''}</span></div>
+            <div class="exp-card"><b>${c.count}</b><span>Записів із сумою</span></div>
+        </div>
+        <div class="exp-grid">
+            <div class="exp-box"><h4>На що витрачено</h4>
+                ${catEntries.map(([k, v]) => { const info = EXPENSE_CATEGORIES[k] || EXPENSE_CATEGORIES.other; return `
+                    <div class="exp-bar"><span>${info[0]}</span><div class="track"><div class="fill" style="width:${Math.max(3, v / c.total * 100).toFixed(1)}%; background:${info[1]};"></div></div><b>${formatMoney(v, c.currency)}</b></div>`; }).join('')}
+            </div>
+            <div class="exp-box"><h4>Останні 12 місяців</h4>
+                <div class="exp-months">${c.by_month.map(m => `
+                    <div class="col" title="${m.month}: ${formatMoney(m.total, c.currency)}"><div class="bar" style="height:${(m.total / maxMonth * 100).toFixed(1)}%;${m.total ? '' : 'opacity:.2;'}"></div><span class="lbl">${MONTHS_UK[parseInt(m.month.slice(5), 10) - 1]}</span></div>`).join('')}
+                </div>
+            </div>
+        </div>
+        <div class="exp-box" style="margin-bottom:16px; overflow-x:auto;"><h4>За авто</h4>
+            <table class="exp-table"><tr><th>Авто</th><th class="n">Витрачено</th><th class="n hide-sm">Записів</th><th class="n">Пробіг</th><th class="n">На 1000 км</th></tr>
+            ${c.per_car.map(p => `<tr><td><a href="car.html?id=${p.car_id}" style="color:inherit;">${escapeHtml(p.name)}</a></td><td class="n"><b>${formatMoney(p.total, c.currency)}</b></td><td class="n hide-sm">${p.count}</td>
+                <td class="n">${p.min_mileage !== null ? `${p.min_mileage.toLocaleString('uk-UA')}–${p.max_mileage.toLocaleString('uk-UA')} км` : '—'}</td>
+                <td class="n">${p.per_1000km !== null ? formatMoney(p.per_1000km, c.currency) : '—'}</td></tr>`).join('')}
+            </table>
+        </div>
+        <div class="exp-box" style="margin-bottom:6px;"><h4>Останні витрати</h4>
+            ${items.map(i => { const info = EXPENSE_CATEGORIES[i.category] || null; return `
+                <div class="exp-item">
+                    <span style="color:var(--text-hint);font-size:12px;">${new Date(i.when).toLocaleDateString('uk-UA', { day: '2-digit', month: '2-digit', year: '2-digit' })}</span>
+                    <div class="t">${i.expense_only ? `<b>${escapeHtml(i.title)}</b>` : `<a href="entry.html?id=${i.id}" style="color:inherit;"><b>${escapeHtml(i.title)}</b></a>`}
+                        <small>${escapeHtml(i.car_name)}${info ? ' · ' + info[0] : ''}${i.mileage !== null ? ' · ' + i.mileage.toLocaleString('uk-UA') + ' км' : ''}</small></div>
+                    <b style="white-space:nowrap;">${formatMoney(i.cost, i.currency)}</b>
+                    ${i.expense_only ? `<button type="button" class="del" data-del="${i.id}" data-car="${i.car_id}" title="Видалити витрату" aria-label="Видалити витрату"><i class="ti ti-trash"></i></button>` : '<span></span>'}
+                </div>`; }).join('')}
+        </div>`;
+    document.getElementById('expAddBtn').addEventListener('click', () => openExpenseModal());
+    box.querySelectorAll('[data-cur]').forEach(b => b.addEventListener('click', () => { expCur = b.dataset.cur; renderExpenses(); }));
+    box.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', async () => {
+        if (!confirm('Видалити цю витрату?')) return;
+        try { await api('DELETE', `/cars/${b.dataset.car}/entries/${b.dataset.del}`); showToast('Витрату видалено'); loadExpenses(); }
+        catch (e) { showToast(e.message, 'error'); }
+    }));
+}
+
+function openExpenseModal() {
+    const cars = (profile && profile.cars) || [];
+    if (!cars.length) { showToast('Спершу додайте авто в гаражі', 'error'); window.location.href = 'garage.html'; return; }
+    const today = new Date(); const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+    const f = 'width:100%; padding:10px 12px; border:1px solid var(--border-strong); border-radius:10px; background:var(--bg); color:var(--text); font:inherit; font-size:14px; margin-bottom:8px;';
+    const ov = document.createElement('div');
+    ov.className = 'rp-ov';
+    ov.innerHTML = `<div class="rp-modal" role="dialog" aria-modal="true" aria-label="Нова витрата">
+        <h3>Нова витрата</h3><div class="rp-sub">Це лише запис для вашої статистики: у стрічці гаража його не буде.</div>
+        <select id="xCar" style="${f}">${cars.map(c => `<option value="${c.id}">${escapeHtml(c.make + ' ' + c.model)}</option>`).join('')}</select>
+        <input id="xTitle" maxlength="200" placeholder="На що (наприклад, заправка, ТО, шини)" style="${f}">
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <input id="xCost" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Сума" style="${f}">
+            <select id="xCur" style="${f}">${Object.keys(CURRENCY_SYMBOLS).map(k => `<option value="${k}"${k === (expCur || 'UAH') ? ' selected' : ''}>${CURRENCY_SYMBOLS[k]} ${k}</option>`).join('')}</select>
+            <select id="xCat" style="${f}">${Object.entries(EXPENSE_CATEGORIES).map(([k, v]) => `<option value="${k}">${v[0]}</option>`).join('')}</select>
+            <input id="xDate" type="date" value="${iso}" max="${iso}" style="${f}">
+        </div>
+        <input id="xKm" type="number" min="0" step="1" inputmode="numeric" placeholder="Пробіг, км (необов'язково)" style="${f}">
+        <div class="rp-err" hidden></div>
+        <div class="rp-actions"><button type="button" class="rp-cancel">Скасувати</button><button type="button" class="rp-send">Зберегти</button></div></div>`;
+    const close = () => { ov.remove(); document.removeEventListener('keydown', onKey); };
+    const onKey = (e) => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', onKey);
+    ov.addEventListener('mousedown', (e) => { if (e.target === ov) close(); });
+    ov.querySelector('.rp-cancel').addEventListener('click', close);
+    ov.querySelector('.rp-send').addEventListener('click', async (e) => {
+        const btn = e.currentTarget, err = ov.querySelector('.rp-err'), v = (id) => ov.querySelector('#' + id).value.trim();
+        err.hidden = true;
+        const cost = Number(v('xCost').replace(',', '.'));
+        if (!v('xTitle')) { err.textContent = 'Напишіть, на що витрачено'; err.hidden = false; return; }
+        if (v('xCost') === '' || !isFinite(cost) || cost < 0) { err.textContent = 'Вкажіть суму числом'; err.hidden = false; return; }
+        const body = { type: 'repair', title: v('xTitle'), text: '', cost, currency: v('xCur'), category: v('xCat'), expense_only: true };
+        if (v('xKm') !== '') body.mileage = parseInt(v('xKm'), 10);
+        if (v('xDate')) body.spent_at = new Date(v('xDate') + 'T12:00:00').getTime();
+        btn.disabled = true;
+        try { await api('POST', `/cars/${v('xCar')}/entries`, body); close(); showToast('Витрату додано'); loadExpenses(); }
+        catch (ex) { err.textContent = ex.message || 'Не вдалося зберегти'; err.hidden = false; btn.disabled = false; }
+    });
+    document.body.appendChild(ov);
+    ov.querySelector('#xTitle').focus();
 }

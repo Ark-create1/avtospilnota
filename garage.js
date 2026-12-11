@@ -374,7 +374,8 @@ function refreshEntryPills(entryId) {
         const pill = b.closest('.vote-pill');
         if (pill) pills.add(pill);
     });
-    pills.forEach(pill => { pill.outerHTML = votePillHtml(entry, typeInfo); });
+    // у картках пілюля горизонтальна (внизу), у «Білді тижня» вертикальна (на фото)
+    pills.forEach(pill => { pill.outerHTML = votePillHtml(entry, typeInfo, !pill.classList.contains('vote-pill-v')); });
 }
 
 // ====================== ВІДОБРАЖЕННЯ ======================
@@ -456,10 +457,10 @@ function mediaInnerHtml(p, typeInfo) {
 }
 
 // Пілюля голосування ▲ рахунок ▼ (вертикальна, збоку)
-function votePillHtml(p, typeInfo) {
+function votePillHtml(p, typeInfo, horizontal) {
     const scoreClass = p.score > 0 ? 'pos' : (p.score < 0 ? 'neg' : '');
     const ids = `data-car-id="${p.carId}" data-entry-id="${p.id}"`;
-    return `<div class="vote-pill vote-pill-v">
+    return `<div class="vote-pill${horizontal ? '' : ' vote-pill-v'}">
         <button class="vote-btn ${p.myVote > 0 ? 'active-up' : ''}" data-vote="1" ${ids} title="${typeInfo.upLabel}" aria-label="${typeInfo.upLabel}"><i class="ti ti-chevron-up"></i></button>
         <span class="vote-score ${scoreClass}">${p.score}</span>
         <button class="vote-btn ${p.myVote < 0 ? 'active-down' : ''}" data-vote="-1" ${ids} title="Не зайшло" aria-label="Не зайшло"><i class="ti ti-chevron-down"></i></button>
@@ -494,7 +495,6 @@ function cardHtml(p) {
 
     return `
         <article class="work-post">
-            <div class="work-post-votecol">${votePillHtml(p, typeInfo)}</div>
             <div class="work-post-main">
                 <div class="work-post-media" data-go-entry="${p.id}">
                     ${mediaInnerHtml(p, typeInfo)}
@@ -506,15 +506,16 @@ function cardHtml(p) {
                         ${p.engineCode ? `<span class="engine-chip">${escapeHtml(p.engineCode)}</span>` : ''}
                     </div>
                     <div class="work-post-title" data-go-entry="${p.id}">${escapeHtml(p.title)}</div>
-                    ${p.text ? `<div class="work-post-text">${escapeHtml(p.text)}</div>` : ''}
-                    ${tags.length ? `<div class="work-post-tags">${tags.map(t => `<span class="tag">${escapeHtml(t)}</span>`).join('')}</div>` : ''}
-                </div>
-                <div class="work-post-foot">
                     <a href="profile.html?user=${encodeURIComponent(p.owner)}" class="work-post-author">
                         <span class="mini-avatar">${escapeHtml(getInitials(p.owner))}</span>
                         <span class="author-name">${escapeHtml(p.owner)}</span>
                         <span class="work-post-date">· ${timeAgo(p.timestamp)}</span>
                     </a>
+                    ${p.text ? `<div class="work-post-text">${escapeHtml(p.text)}</div>` : ''}
+                    ${tags.length ? `<div class="work-post-tags">${tags.map(t => `<span class="tag">${escapeHtml(t)}</span>`).join('')}</div>` : ''}
+                </div>
+                <div class="work-post-foot">
+                    ${votePillHtml(p, typeInfo, true)}
                     ${bmBtn('entry', p.id)}
                 </div>
             </div>

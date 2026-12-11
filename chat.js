@@ -476,6 +476,12 @@
                 border-radius: 10px; cursor: pointer; font: inherit; font-size: 16px; padding: 0 10px;
             }
             .chat-rooms-list { display: flex; flex-direction: column; gap: 4px; }
+            .chat-rooms button.chat-rooms-sep { display: flex; align-items: center; gap: 6px; width: 100%; background: none; border: none; border-top: none; cursor: pointer; font: inherit; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--text-hint); text-align: left; margin: 6px 0 0; padding: 8px 4px 4px; }
+            .chat-rooms button.chat-rooms-sep:hover { color: var(--text); }
+            .chat-rooms button.chat-rooms-sep .fold-ic { font-size: 14px; transition: transform .15s; }
+            .chat-rooms button.chat-rooms-sep[aria-expanded="false"] .fold-ic { transform: rotate(-90deg); }
+            .chat-rooms button.chat-rooms-sep .fold-n { margin-left: auto; font-weight: 600; text-transform: none; letter-spacing: 0; }
+            .chat-rooms button.chat-rooms-sep .cr-dot { margin-left: 6px; }
             .chat-manage-btn {
                 display: inline-flex; align-items: center; justify-content: center; min-width: 32px; min-height: 32px;
                 border: none; background: transparent; color: var(--text-hint); cursor: pointer; border-radius: 8px; font-size: 18px;
@@ -546,7 +552,18 @@
     }
 
     // ====================== ІНТЕРФЕЙС ======================
-        // ----- вікна кімнат користувачів -----
+        // ----- згортання груп кімнат (запам'ятовується на цьому пристрої) -----
+    const FOLD_KEY = 'autospilnota_chat_folds';
+    function getFolds() {
+        try { return JSON.parse(localStorage.getItem(FOLD_KEY) || '{}') || {}; } catch (e) { return {}; }
+    }
+    function toggleFold(key) {
+        const f = getFolds();
+        f[key] = !f[key];
+        try { localStorage.setItem(FOLD_KEY, JSON.stringify(f)); } catch (e) { /* ignore */ }
+    }
+
+    // ----- вікна кімнат користувачів -----
     function chatModal(html) {
         const ov = document.createElement('div');
         ov.className = 'chat-modal-ov';
@@ -696,6 +713,8 @@ class ChatView {
             this.toggleDot = this.toggleEl.querySelector('.cr-dot');
             this.toggleEl.addEventListener('click', () => this.setRoomsOpen(!this.roomsEl.classList.contains('open')));
             this.roomsEl.addEventListener('click', (e) => {
+                const fold = e.target.closest('[data-fold]');
+                if (fold) { toggleFold(fold.dataset.fold); this.renderRooms(); return; }
                 const b = e.target.closest('[data-room]');
                 if (b) {
                     chatApi.setRoom(b.dataset.room);
@@ -787,7 +806,8 @@ class ChatView {
             this.toggleDot.hidden = other <= 0;
             this.toggleDot.textContent = other > 9 ? '9+' : String(other);
             const f = (this.filter || '').trim().toLowerCase();
-            const sig = cur + '|' + f + '|' + (appState.isLoggedIn ? 1 : 0) + '|' + all.map(r => `${r.slug}:${r.title}:${r.read_only}:${r.dm ? 1 : 0}:${r.is_private ? 1 : 0}:${chatApi.unreadFor(r.slug)}`).join(',');
+            const folds = getFolds();
+            const sig = cur + '|' + f + '|' + JSON.stringify(folds) + '|' + (appState.isLoggedIn ? 1 : 0) + '|' + all.map(r => `${r.slug}:${r.title}:${r.read_only}:${r.dm ? 1 : 0}:${r.is_private ? 1 : 0}:${chatApi.unreadFor(r.slug)}`).join(',');
             if (sig === this.roomsSig) return;
             this.roomsSig = sig;
             const list = f ? all.filter(r => `${r.title} ${r.description || ''} ${r.owner || ''}`.toLowerCase().includes(f)) : all;
@@ -799,12 +819,24 @@ class ChatView {
                     (r.read_only ? '<i class="ti ti-lock cr-lock"></i>' : '') +
                     (n > 0 ? `<span class="cr-dot">${n > 9 ? '9+' : n}</span>` : '') + `</button>`;
             };
-            const sys = list.filter(r => !r.dm && !r.user_room), usr = list.filter(r => !r.dm && r.user_room), dms = list.filter(r => r.dm);
-            let html = sys.map(btn).join('');
-            if (usr.length) html += '<span class="chat-rooms-sep">Кімнати спільноти</span>' + usr.map(btn).join('');
-            if (dms.length) html += '<span class="chat-rooms-sep">Особисті</span>' + dms.map(btn).join('');
-            else if (!f) {       // розділ «Особисті» є завжди: підказка, як почати розмову
-                html += '<span class="chat-rooms-sep">Особисті</span>' + (appState.isLoggedIn
+            // Групи можна згортати, щоб при багатьох кімнатах не плутатися. Під час пошуку показуємо все знайдене.
+            const groups = [
+                { key: 'sys', title: 'Кімнати', rooms: list.filter(r => !r.dm && !r.user_room) },
+                { key: 'usr', title: 'Кімнати спільноти', rooms: list.filter(r => !r.dm && r.user_room) },
+                { key: 'dm', title: 'Особисті', rooms: list.filter(r => r.dm) },
+            ];
+            const showHint = !f && !groups[2].rooms.length;
+            let html = '';
+            for (const g of groups) {
+                if (!g.rooms.length && !(g.key === 'dm' && showHint)) continue;
+                const folded = !f && !!folds[g.key];
+                const unread = g.rooms.reduce((s, r) => s + (r.slug === cur ? 0 : chatApi.unreadFor(r.slug)), 0);
+                html += `<button type="button" class="chat-rooms-sep" data-fold="${g.key}" aria-expanded="${!folded}"><i class="ti ti-chevron-down fold-ic"></i><span>${g.title}</span>` +
+                    (folded && unread > 0 ? `<span class="cr-dot">${unread > 9 ? '9+' : unread}</span>` : '') +
+                    (g.rooms.length ? `<span class="fold-n">${g.rooms.length}</span>` : '') + '</button>';
+                if (folded) continue;
+                if (g.rooms.length) html += g.rooms.map(btn).join('');
+                else html += (appState.isLoggedIn
                     ? '<div class="chat-rooms-hint">Особисті розмови доступні між друзями.</div><a class="chat-room" href="friends.html"><i class="ti ti-user-plus"></i><span class="cr-name">Додати друзів за кодом</span></a>'
                     : '<div class="chat-rooms-hint">Увійдіть, щоб спілкуватися особисто з друзями.</div>');
             }

@@ -78,6 +78,7 @@ function render() {
             <div class="post-kicker">
                 <span class="type-badge type-${type}"><i class="ti ${info.icon}"></i> ${info.label}</span>
                 <span>${fullDate(e.timestamp)}</span>
+                ${e.cost !== null && e.cost !== undefined ? `<span class="post-money"><i class="ti ti-cash"></i> ${formatMoney(e.cost, e.currency)}${e.mileage !== null && e.mileage !== undefined ? ' · ' + e.mileage.toLocaleString('uk-UA') + ' км' : ''}</span>` : ''}
             </div>
             <h1 class="post-title">${escapeHtml(e.title)}</h1>
             <div class="post-byline">

@@ -132,9 +132,26 @@ document.addEventListener('DOMContentLoaded', () => {
                 ? tagsRaw.split(',').map(t => t.trim().toLowerCase()).filter(Boolean)
                 : [];
 
+            // витрати (необов'язково)
+            const costRaw = document.getElementById('entryCost').value.trim();
+            const body = { type, title, text, cover, tags };
+            if (costRaw !== '') {
+                const cost = Number(costRaw.replace(',', '.'));
+                if (!isFinite(cost) || cost < 0) return showToast('Сума має бути числом від 0', 'error');
+                body.cost = cost;
+                body.currency = document.getElementById('entryCurrency').value;
+            }
+            body.category = document.getElementById('entryCategory').value;
+            const mil = document.getElementById('entryMileage').value.trim();
+            if (mil !== '') body.mileage = parseInt(mil, 10);
+            const dateVal = document.getElementById('entryDate').value;
+            if (dateVal) body.spent_at = new Date(dateVal + 'T12:00:00').getTime();
+
             entrySubmit.disabled = true;
             try {
-                await api('POST', `/cars/${currentCarId}/entries`, { type, title, text, cover, tags });
+                await api('POST', `/cars/${currentCarId}/entries`, body);
+                ['entryCost', 'entryMileage', 'entryDate'].forEach(id => { document.getElementById(id).value = ''; });
+                document.getElementById('entryCategory').value = '';
                 document.getElementById('entryTitle').value = '';
                 document.getElementById('entryText').value = '';
                 document.getElementById('entryTags').value = '';
@@ -325,6 +342,7 @@ function renderEntries(entries) {
                     <div class="entry-head">
                         <span class="type-badge type-${type}"><i class="ti ${info.icon}"></i> ${info.label}</span>
                         <span class="entry-time">${timeAgo(e.timestamp)}</span>
+                        ${e.cost !== null && e.cost !== undefined ? `<span class="entry-time" style="font-weight:600;color:var(--text);"><i class="ti ti-cash"></i> ${formatMoney(e.cost, e.currency)}</span>` : ''}
                         ${bmBtn('entry', e.id)}
                     </div>
                     <h3 class="entry-title"><a href="${href}">${escapeHtml(e.title)}</a></h3>

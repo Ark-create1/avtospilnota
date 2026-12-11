@@ -57,7 +57,8 @@
   }
   .stat-pill b { color: var(--text); font-weight: 700; }
 
-  .entries-list { display: flex; flex-direction: column; gap: 16px; }
+  .entries-list { display: grid; grid-template-columns: 1fr; gap: 16px; }
+  @media (min-width: 900px) { .entries-list { grid-template-columns: 1fr 1fr; align-items: start; } }
   /* ---- Записи як блог: велика обкладинка, заголовок, уривок, «Читати далі» ---- */
   .entry-card.blog { display: block; padding: 0; overflow: hidden; cursor: pointer; }
   .blog-cover { display: block; text-decoration: none; background: var(--bg); }
@@ -80,6 +81,10 @@
   }
   #entryOverlay { display: none; position: fixed; inset: 0; z-index: 2100; background: rgba(0,0,0,.5); }
   body.entry-form-open #entryOverlay { display: block; }
+  .entry-money { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; margin: 4px 0; background: var(--bg); }
+  .entry-money summary { cursor: pointer; font-size: 13px; color: var(--text-muted); }
+  .entry-money-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .entry-money-grid input, .entry-money-grid select { width: 100%; padding: 9px 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-card); color: var(--text); font: inherit; font-size: 14px; }
   .entry-form-close { position: absolute; top: 8px; right: 10px; border: none; background: transparent; color: var(--text-hint); font-size: 26px; line-height: 1; cursor: pointer; min-width: 36px; min-height: 36px; }
 
   /* ── Запис бортжурналу ── */
@@ -137,7 +142,7 @@
 </header>
 
 <div class="layout layout-page" style="grid-template-columns: 1fr;">
-  <main class="main" style="max-width: 900px; margin: 0 auto; width: 100%;">
+  <main class="main" style="max-width: 1000px; margin: 0 auto; width: 100%;">
 
     <a href="garage.html" class="back-link">
       <i class="ti ti-arrow-left"></i> Назад до гаража
@@ -186,6 +191,16 @@
 <div id="entryCoverPreview"></div>
 <textarea id="entryText" placeholder="Опишіть, що зробили..."></textarea>
       <input type="text" id="entryTags" placeholder="Теги через кому (наприклад: ремонт, грм)">
+      <details class="entry-money">
+        <summary><i class="ti ti-cash"></i> Витрати (необов'язково, бачите лише ви)</summary>
+        <div class="entry-money-grid">
+          <input type="number" id="entryCost" min="0" step="0.01" inputmode="decimal" placeholder="Сума">
+          <select id="entryCurrency"><option value="UAH">₴ грн</option><option value="EUR">€ євро</option><option value="USD">$ долар</option><option value="CZK">Kč крона</option><option value="PLN">zł злотий</option></select>
+          <select id="entryCategory"><option value="">Категорія</option><option value="service">ТО та обслуговування</option><option value="repair">Ремонт</option><option value="parts">Запчастини</option><option value="tires">Шини</option><option value="fuel">Паливо</option><option value="insurance">Страхування</option><option value="tuning">Тюнінг</option><option value="other">Інше</option></select>
+          <input type="date" id="entryDate" title="Дата роботи">
+          <input type="number" id="entryMileage" min="0" step="1" inputmode="numeric" placeholder="Пробіг, км">
+        </div>
+      </details>
       <div class="ask-footer">
         <button class="btn-red" id="entrySubmit" style="margin-left:auto;">
           <i class="ti ti-send"></i> Додати запис

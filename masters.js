@@ -283,6 +283,7 @@ function renderMastersList() {
             <div>
                 <div class="master-item-name">${escapeHtml(m.name)}</div>
                 <div class="master-item-addr">${escapeHtml(m.address)}</div>
+                ${m.rating_count ? `<div class="master-item-rating">${stoStarsHtml(m.rating_avg)} <b>${m.rating_avg.toFixed(1)}</b> (${m.rating_count})${m.tier === 'partner' ? ' · <span style="color:#b07d10;font-weight:700;">Партнер</span>' : ''}</div>` : (m.tier === 'partner' ? '<div class="master-item-rating"><span style="color:#b07d10;font-weight:700;">Партнер</span></div>' : '')}
             </div>
         </div>
     `).join('');
@@ -323,7 +324,7 @@ function masterIcon(m) {
     const p = masterPin(m);
     return L.divIcon({
         className: 'stom-pin-wrap',
-        html: `<div class="stom-pin" style="--c:${p.color}"><i class="ti ${p.icon}"></i></div>`,
+        html: `<div class="stom-pin${m.tier === 'partner' ? ' partner' : ''}" style="--c:${p.color}"><i class="ti ${p.icon}"></i>${m.tier === 'partner' ? '<i class="ti ti-star-filled stom-star"></i>' : ''}</div>`,
         iconSize: [36, 36], iconAnchor: [18, 18],
     });
 }
@@ -358,7 +359,8 @@ function showMasterCard(m) {
     const route = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(m.lat + ',' + m.lng)}`;
     card.innerHTML = `
         <button type="button" class="master-card-close" aria-label="Закрити">&times;</button>
-        <div class="mp-name">${escapeHtml(m.name)}</div>
+        <div class="mp-name">${escapeHtml(m.name)}${m.tier === 'partner' ? '<span class="partner-badge"><i class="ti ti-award"></i> Партнер</span>' : ''}</div>
+        <div class="mp-rating" data-reviews>${m.rating_count ? `${stoStarsHtml(m.rating_avg)} <b>${m.rating_avg.toFixed(1)}</b> <span>(${plReviews(m.rating_count)})</span>` : '<span><i class="ti ti-star"></i> Ще немає відгуків. Напишіть перший</span>'}</div>
         <div class="mp-addr"><i class="ti ti-map-pin"></i> ${escapeHtml(m.address)}</div>
         ${m.phone ? `<div class="mp-phone"><i class="ti ti-phone"></i> ${escapeHtml(m.phone)}</div>` : ''}
         ${m.description ? `<div class="mp-desc">${escapeHtml(m.description)}</div>` : ''}
@@ -367,12 +369,24 @@ function showMasterCard(m) {
         <div class="mp-actions">
             <a class="primary" href="${route}" target="_blank" rel="noopener"><i class="ti ti-route"></i> Маршрут</a>
             ${tel ? `<a href="tel:${tel}"><i class="ti ti-phone"></i> Подзвонити</a>` : ''}
+            <a href="#" data-reviews><i class="ti ti-star"></i> Відгуки</a>
+            ${m.tier === 'partner' ? '<a href="#" data-expand><i class="ti ti-arrows-maximize"></i> Розгорнути</a>' : ''}
             ${bmBtn('master', m.id)}
             ${reportBtn('master', m.id, m.added_by)}
         </div>
         ${canDelete(m) ? `<button type="button" class="mp-delete" data-id="${m.id}" style="margin-top:10px; background:none; border:none; color:#A32D2D; font-size:12px; cursor:pointer; padding:0; text-decoration:underline;">Видалити</button>` : ''}
     `;
     card.querySelector('.master-card-close').addEventListener('click', hideMasterCard);
+    card.querySelectorAll('[data-reviews]').forEach(el => el.addEventListener('click', (e) => { e.preventDefault(); openStoReviews(m); }));
+    const exp = card.querySelector('[data-expand]');
+    if (exp) exp.addEventListener('click', (e) => { e.preventDefault(); openPartnerWindow(m); });
+    if (appState.role === 'owner') {     // власник сайту: статус СТО (партнер / власник закладу)
+        const adm = document.createElement('button');
+        adm.type = 'button'; adm.className = 'mp-delete'; adm.style.cssText = 'margin:10px 0 0 10px; background:none; border:none; color:var(--text-muted); font-size:12px; cursor:pointer; padding:0; text-decoration:underline;';
+        adm.textContent = 'Статус СТО';
+        adm.addEventListener('click', () => openStoStatus(m));
+        card.appendChild(adm);
+    }
     card.classList.add('show');
     mastersMap.panTo([m.lat, m.lng]);
 }
