@@ -24,11 +24,20 @@ def _like_escape(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def _entry_out(e: models.CarEntry, score: int, mine: int) -> schemas.CarEntryOut:
+def _money(e: models.CarEntry, show: bool) -> dict:
+    """Суму, пробіг, категорію й дату роботи бачить лише власник авто."""
+    if not show:
+        return {}
+    return dict(cost=float(e.cost) if e.cost is not None else None, currency=e.currency or "UAH",
+                mileage=e.mileage, category=e.category or "", spent_at=e.spent_at)
+
+
+def _entry_out(e: models.CarEntry, score: int, mine: int, show_money: bool = False) -> schemas.CarEntryOut:
     return schemas.CarEntryOut(
         id=e.id, type=e.type or "repair", title=e.title, text=e.text or "", cover=e.cover or "",
         tags=list(e.tags or []), timestamp=e.timestamp,
         score=score, my_vote=mine, liked_by_me=mine > 0, disliked_by_me=mine < 0,
+        **_money(e, show_money),
     )
 
 
@@ -37,9 +46,9 @@ def _car_out(car: models.Car, db: Session, me: Optional[models.User], brief: boo
         return schemas.CarOut(
             id=car.id, owner=car.owner.name, make=car.make, model=car.model,
             engine_code=car.engine_code or "", year=car.year, mileage=car.mileage or 0, photo=car.photo or "",
-            created_at=car.created_at, entries_count=len(car.entries), entries=[], is_private=bool(car.is_private),
+            created_at=car.created_at, entries_count=len([e for e in car.entries if not e.expense_only]), entries=[], is_private=bool(car.is_private),
         )
-    entries = sorted(car.entries, key=lambda e: e.timestamp, reverse=True)
+    entries = sorted([e for e in car.entries if not e.expense_only], key=lambda e: e.timestamp, reverse=True)   # швидкі витрати в блог не потрапляють
     ids = [e.id for e in entries]
     sc = votes.scores(db, "entry", ids)
     mine = votes.my_votes(db, me, "entry", ids)
@@ -47,7 +56,7 @@ def _car_out(car: models.Car, db: Session, me: Optional[models.User], brief: boo
         id=car.id, owner=car.owner.name, make=car.make, model=car.model,
         engine_code=car.engine_code or "", year=car.year, mileage=car.mileage or 0, photo=car.photo or "",
         created_at=car.created_at, entries_count=len(entries), is_private=bool(car.is_private),
-        entries=[_entry_out(e, sc.get(e.id, 0), mine.get(e.id, 0)) for e in entries],
+        entries=[_entry_out(e, sc.get(e.id, 0), mine.get(e.id, 0), bool(me and me.id == car.owner_id)) for e in entries],
     )
 
 
@@ -159,11 +168,13 @@ def add_entry(
     entry = models.CarEntry(
         car_id=car.id, type=data.type, title=data.title.strip(), text=(data.text or "").strip(),
         cover=data.cover or "", tags=data.tags or [],
+        cost=data.cost, currency=data.currency, mileage=data.mileage, category=data.category,
+        spent_at=data.spent_at, expense_only=data.expense_only,
     )
     db.add(entry)
     db.commit()
     db.refresh(entry)
-    return _entry_out(entry, 0, 0)
+    return _entry_out(entry, 0, 0, True)
 
 
 @router.delete("/{car_id}/entries/{entry_id}", status_code=204)
@@ -195,7 +206,7 @@ def vote_entry(
     """vote: 1, -1 або 0 (зняти голос)."""
     car = db.query(models.Car).filter(models.Car.id == car_id).first()
     entry = db.query(models.CarEntry).filter(models.CarEntry.id == entry_id, models.CarEntry.car_id == car_id).first()
-    if not car or not entry or car.is_private:
+    if not car or not entry or car.is_private or entry.expense_only:
         raise HTTPException(status_code=404, detail="Запис не знайдено")
     if car.owner_id == current_user.id:
         raise HTTPException(status_code=403, detail="За свій запис голосувати не можна")
@@ -218,6 +229,7 @@ def _feed_query(db: Session, public_only: bool = True):
         .join(models.User, models.User.id == models.Car.owner_id)
         .outerjoin(score_sq, score_sq.c.tid == models.CarEntry.id)
     )
+    q = q.filter(models.CarEntry.expense_only == False)  # noqa: E712  (швидкі витрати лише у «Сервісній історії»)
     if public_only:
         q = q.filter(models.Car.is_private == False)  # noqa: E712  (стрічка показує лише публічні авто)
     return q, score_col
@@ -235,6 +247,7 @@ def _feed_out(rows, db: Session, me: Optional[models.User]) -> List[schemas.Feed
             my_vote=m, liked_by_me=m > 0, disliked_by_me=m < 0,
             car_id=car.id, car_make=car.make, car_model=car.model,
             engine_code=car.engine_code or "", owner=owner.name,
+            **_money(e, bool(me and me.id == car.owner_id)),
         ))
     return out
 
@@ -304,7 +317,7 @@ def build_of_week(
 def popular_tags(limit: int = Query(20, ge=1, le=50), db: Session = Depends(get_db)):
     """Найчастіші теги серед останніх 500 записів — для фільтра у стрічці."""
     rows = (db.query(models.CarEntry.tags).join(models.Car, models.Car.id == models.CarEntry.car_id)
-            .filter(models.Car.is_private == False)  # noqa: E712
+            .filter(models.Car.is_private == False, models.CarEntry.expense_only == False)  # noqa: E712
             .order_by(models.CarEntry.timestamp.desc()).limit(500).all())
     counts: dict = {}
     for (tags,) in rows:
@@ -318,7 +331,7 @@ def popular_tags(limit: int = Query(20, ge=1, le=50), db: Session = Depends(get_
 def garage_stats(db: Session = Depends(get_db)):
     return schemas.GarageStats(
         entries=db.query(func.count(models.CarEntry.id)).join(models.Car, models.Car.id == models.CarEntry.car_id)
-        .filter(models.Car.is_private == False).scalar() or 0,  # noqa: E712
+        .filter(models.Car.is_private == False, models.CarEntry.expense_only == False).scalar() or 0,  # noqa: E712
         cars=db.query(func.count(models.Car.id)).filter(models.Car.is_private == False).scalar() or 0,  # noqa: E712
         owners=db.query(func.count(func.distinct(models.Car.owner_id))).filter(models.Car.is_private == False).scalar() or 0,  # noqa: E712
     )
@@ -343,7 +356,7 @@ def entry_detail(
     def nav(e):
         return schemas.EntryNavOut(id=e.id, title=e.title, cover=e.cover or "", type=e.type or "repair", timestamp=e.timestamp)
 
-    siblings = (db.query(models.CarEntry).filter(models.CarEntry.car_id == car.id)
+    siblings = (db.query(models.CarEntry).filter(models.CarEntry.car_id == car.id, models.CarEntry.expense_only == False)  # noqa: E712
                 .order_by(models.CarEntry.timestamp.desc(), models.CarEntry.id.desc()).all())
     idx = next((i for i, e in enumerate(siblings) if e.id == entry.id), 0)
     newer = siblings[idx - 1] if idx > 0 else None
@@ -353,3 +366,62 @@ def entry_detail(
         **base.model_dump(), car_photo=car.photo or "", car_year=car.year,
         owner_is_me=bool(me and me.id == car.owner_id),
         prev=nav(older) if older else None, next=nav(newer) if newer else None, more=[nav(e) for e in more])
+
+
+@garage_router.get("/expenses", response_model=schemas.ExpensesOut)
+def my_expenses(me: models.User = Depends(auth.get_current_user), db: Session = Depends(get_db)):
+    """Сервісна історія: витрати власника за записами бортжурналів (лише його авто, включно з приватними).
+    Валюти не змішуються: для кожної окремі підсумки."""
+    from datetime import datetime, timezone
+    rows = (db.query(models.CarEntry, models.Car).join(models.Car, models.Car.id == models.CarEntry.car_id)
+            .filter(models.Car.owner_id == me.id, models.CarEntry.cost.isnot(None)).all())
+    now = datetime.now(timezone.utc)
+    months = []
+    y, m = now.year, now.month
+    for _ in range(12):
+        months.append(f"{y:04d}-{m:02d}")
+        m -= 1
+        if m == 0:
+            y, m = y - 1, 12
+    months.reverse()
+
+    by_cur = {}
+    items = []
+    for e, car in rows:
+        when = e.spent_at or e.timestamp or 0
+        dt = datetime.fromtimestamp(when / 1000, tz=timezone.utc)
+        cur = e.currency or "UAH"
+        cost = float(e.cost)
+        b = by_cur.setdefault(cur, {"total": 0.0, "year": 0.0, "count": 0, "cat": {}, "month": {k: 0.0 for k in months}, "cars": {}})
+        b["total"] += cost
+        b["count"] += 1
+        if dt.year == now.year:
+            b["year"] += cost
+        cat = e.category or "other"
+        b["cat"][cat] = round(b["cat"].get(cat, 0.0) + cost, 2)
+        key = f"{dt.year:04d}-{dt.month:02d}"
+        if key in b["month"]:
+            b["month"][key] += cost
+        c = b["cars"].setdefault(car.id, {"name": f"{car.make} {car.model}", "total": 0.0, "count": 0, "mil": []})
+        c["total"] += cost
+        c["count"] += 1
+        if e.mileage is not None:
+            c["mil"].append(e.mileage)
+        items.append(schemas.ExpenseItemOut(
+            id=e.id, car_id=car.id, car_name=f"{car.make} {car.model}", title=e.title, cost=cost, currency=cur,
+            category=e.category or "", mileage=e.mileage, when=when, expense_only=bool(e.expense_only)))
+    items.sort(key=lambda i: i.when, reverse=True)
+
+    currencies = []
+    for cur, b in sorted(by_cur.items(), key=lambda kv: -kv[1]["total"]):
+        per_car = []
+        for cid, c in sorted(b["cars"].items(), key=lambda kv: -kv[1]["total"]):
+            lo, hi = (min(c["mil"]), max(c["mil"])) if c["mil"] else (None, None)
+            per1000 = round(c["total"] / (hi - lo) * 1000, 2) if lo is not None and hi - lo >= 1000 else None
+            per_car.append(schemas.CarExpenseOut(car_id=cid, name=c["name"], total=round(c["total"], 2), count=c["count"],
+                                                 min_mileage=lo, max_mileage=hi, per_1000km=per1000))
+        currencies.append(schemas.ExpenseCurrencyOut(
+            currency=cur, total=round(b["total"], 2), year_total=round(b["year"], 2), count=b["count"],
+            by_category=b["cat"], by_month=[schemas.MonthTotal(month=k, total=round(v, 2)) for k, v in b["month"].items()],
+            per_car=per_car))
+    return schemas.ExpensesOut(currencies=currencies, items=items[:100])

@@ -38,7 +38,7 @@ def describe_target(db: Session, kind: str, item_id: int) -> Optional[Tuple[Opti
         return o and (o.author_id, name_of(o.author_id), o.text, "")
     if kind == "entry":
         o = db.query(models.CarEntry).filter(models.CarEntry.id == item_id).first()
-        if not o or o.car.is_private:
+        if not o or o.car.is_private or o.expense_only:
             return None
         return (o.car.owner_id, name_of(o.car.owner_id), o.title, f"car.html?id={o.car_id}")
     if kind == "car":
@@ -46,6 +46,9 @@ def describe_target(db: Session, kind: str, item_id: int) -> Optional[Tuple[Opti
         if not o or o.is_private:
             return None
         return (o.owner_id, name_of(o.owner_id), f"{o.make} {o.model}", f"car.html?id={o.id}")
+    if kind == "review":
+        o = db.query(models.MasterReview).filter(models.MasterReview.id == item_id).first()
+        return o and (o.user_id, name_of(o.user_id), o.text or f"{o.rating} з 5", f"masters.html?sto={o.master_id}")
     if kind == "master":
         o = db.query(models.Master).filter(models.Master.id == item_id).first()
         return o and (o.added_by_id, name_of(o.added_by_id), o.name, "masters.html")

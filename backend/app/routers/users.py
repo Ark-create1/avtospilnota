@@ -1,3 +1,5 @@
+import base64
+import binascii
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -32,7 +34,7 @@ def get_profile(name: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Користувача не знайдено")
     # Публічно: без email; телефон лише якщо власник дозволив
     return schemas.UserProfile(
-        id=user.id, name=user.name, is_admin=user.is_admin,
+        id=user.id, name=user.name, is_admin=user.is_admin, role=user.role, avatar=user.avatar or "",
         city=user.city or "", bio=user.bio or "", experience=user.experience or "",
         phone=(user.phone or "") if user.show_phone else "",
     )
@@ -65,7 +67,7 @@ def _reputation(db: Session, user_id: int) -> int:
         total("topic", db.query(models.Topic.id).filter(models.Topic.author_id == user_id))
         + total("post", db.query(models.Post.id).filter(models.Post.author_id == user_id))
         + total("question", db.query(models.Question.id).filter(models.Question.author_id == user_id))
-        + total("entry", db.query(models.CarEntry.id).join(models.Car, models.Car.id == models.CarEntry.car_id).filter(models.Car.owner_id == user_id))
+        + total("entry", db.query(models.CarEntry.id).join(models.Car, models.Car.id == models.CarEntry.car_id).filter(models.Car.owner_id == user_id, models.CarEntry.expense_only == False))
     )
 
 
@@ -87,12 +89,12 @@ def get_profile_page(name: str, db: Session = Depends(get_db),
     cars = db.query(models.Car).filter(models.Car.owner_id == uid, *car_vis).order_by(models.Car.created_at.desc()).limit(limit).all()
     entries_by_car = dict(
         db.query(models.CarEntry.car_id, func.count(models.CarEntry.id))
-        .join(models.Car, models.Car.id == models.CarEntry.car_id).filter(models.Car.owner_id == uid, *car_vis)
+        .join(models.Car, models.Car.id == models.CarEntry.car_id).filter(models.Car.owner_id == uid, models.CarEntry.expense_only == False, *car_vis)
         .group_by(models.CarEntry.car_id).all()
     )
     entry_rows = (
         db.query(models.CarEntry, models.Car)
-        .join(models.Car, models.Car.id == models.CarEntry.car_id).filter(models.Car.owner_id == uid, *car_vis)
+        .join(models.Car, models.Car.id == models.CarEntry.car_id).filter(models.Car.owner_id == uid, models.CarEntry.expense_only == False, *car_vis)
         .order_by(models.CarEntry.timestamp.desc()).limit(limit).all()
     )
     entry_scores = votes.scores(db, "entry", [e.id for e, _ in entry_rows])
@@ -122,7 +124,7 @@ def get_profile_page(name: str, db: Session = Depends(get_db),
 
     stats = schemas.ProfileStats(
         cars=count(models.Car, models.Car.owner_id == uid, *car_vis),
-        entries=db.query(func.count(models.CarEntry.id)).join(models.Car, models.Car.id == models.CarEntry.car_id).filter(models.Car.owner_id == uid, *car_vis).scalar() or 0,
+        entries=db.query(func.count(models.CarEntry.id)).join(models.Car, models.Car.id == models.CarEntry.car_id).filter(models.Car.owner_id == uid, models.CarEntry.expense_only == False, *car_vis).scalar() or 0,
         questions=count(models.Question, models.Question.author_id == uid),
         answers=count(models.Answer, models.Answer.author_id == uid),
         topics=count(models.Topic, models.Topic.author_id == uid),
@@ -130,7 +132,7 @@ def get_profile_page(name: str, db: Session = Depends(get_db),
     )
     return schemas.ProfilePage(
         user=schemas.UserProfile(
-            id=user.id, name=user.name, is_admin=user.is_admin,
+            id=user.id, name=user.name, is_admin=user.is_admin, role=user.role, avatar=user.avatar or "",
             city=user.city or "", bio=user.bio or "", experience=user.experience or "",
             phone=(user.phone or "") if user.show_phone else "",
         ),
@@ -147,3 +149,39 @@ def get_profile_page(name: str, db: Session = Depends(get_db),
                                      timestamp=t.timestamp, views=t.views or 0, pinned=bool(t.pinned), closed=bool(t.closed),
                                      posts_count=posts_count.get(t.id, 0), score=t_scores.get(t.id, 0)) for t in topics],
     )
+
+
+# ---------- аватар ----------
+_AVATAR_MAGIC = {
+    "image/jpeg": (b"\xff\xd8\xff",), "image/png": (b"\x89PNG\r\n\x1a\n",), "image/webp": (b"RIFF",),
+}
+MAX_AVATAR_BYTES = 120_000      # стиснене в браузері до ~256 px: зазвичай 15-40 КБ
+
+
+@router.put("/me/avatar", response_model=schemas.UserPublic)
+def set_avatar(data: schemas.AvatarUpdate, me: models.User = Depends(auth.get_current_user), db: Session = Depends(get_db)):
+    """Зберігає фото профілю (data:image/jpeg|png|webp;base64,...). Перевіряємо тип, розмір і справжній формат файла."""
+    head, sep, payload = data.image.partition(",")
+    mime = head[len("data:"):].split(";")[0] if head.startswith("data:") else ""
+    if not sep or mime not in _AVATAR_MAGIC or not head.endswith(";base64"):
+        raise HTTPException(status_code=422, detail="Підтримуються лише фото JPEG, PNG або WebP")
+    try:
+        raw = base64.b64decode(payload, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=422, detail="Пошкоджене зображення")
+    if len(raw) > MAX_AVATAR_BYTES:
+        raise HTTPException(status_code=413, detail="Фото завелике: після стиснення має бути до 120 КБ")
+    if not any(raw.startswith(m) for m in _AVATAR_MAGIC[mime]) or (mime == "image/webp" and raw[8:12] != b"WEBP"):
+        raise HTTPException(status_code=422, detail="Вміст файла не схожий на зображення")
+    me.avatar = data.image
+    db.commit()
+    db.refresh(me)
+    return me
+
+
+@router.delete("/me/avatar", response_model=schemas.UserPublic)
+def delete_avatar(me: models.User = Depends(auth.get_current_user), db: Session = Depends(get_db)):
+    me.avatar = ""
+    db.commit()
+    db.refresh(me)
+    return me

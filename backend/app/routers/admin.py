@@ -241,7 +241,7 @@ def recent(
 
 @router.delete("/content/{kind}/{item_id}", status_code=204)
 def delete_content(
-    kind: Literal["question", "answer", "topic", "post", "chat", "entry", "master"],
+    kind: Literal["question", "answer", "topic", "post", "chat", "entry", "master", "review"],
     item_id: int,
     actor: models.User = Depends(auth.require_moderator),
     db: Session = Depends(get_db),
@@ -277,10 +277,19 @@ def delete_content(
         if obj:
             author_id, snippet = obj.car.owner_id, obj.title
             votes.clear_votes(db, "entry", [obj.id])
+    elif kind == "review":
+        obj = db.query(models.MasterReview).filter(models.MasterReview.id == item_id).first()
+        if obj:
+            author_id, snippet = obj.user_id, obj.text or f"{obj.rating}★"
+            db.query(models.MasterReviewLike).filter_by(review_id=obj.id).delete(synchronize_session=False)
     else:  # master
         obj = db.query(models.Master).filter(models.Master.id == item_id).first()
         if obj:
             author_id, snippet = obj.added_by_id, obj.name
+            rids = [r for (r,) in db.query(models.MasterReview.id).filter(models.MasterReview.master_id == obj.id)]
+            if rids:
+                db.query(models.MasterReviewLike).filter(models.MasterReviewLike.review_id.in_(rids)).delete(synchronize_session=False)
+                db.query(models.MasterReview).filter(models.MasterReview.id.in_(rids)).delete(synchronize_session=False)
     if not obj:
         raise HTTPException(status_code=404, detail="Не знайдено")
 
@@ -470,3 +479,36 @@ def resolve_report(
         x.resolved_at = models.now_ms()
     _log(db, actor, "report_" + data.resolution, r.kind, r.item_id, f"скарга #{r.id}: {r.reason}")
     db.commit()
+
+
+# ---------- партнерські СТО (лише власник сайту) ----------
+@router.patch("/masters/{master_id}", dependencies=[Depends(auth.require_owner)])
+def update_master_status(
+    master_id: int,
+    data: schemas.AdminMasterUpdate,
+    actor: models.User = Depends(auth.require_owner),
+    db: Session = Depends(get_db),
+):
+    """Виставляє статус «Партнер» і підтвердженого власника закладу (після перевірки телефоном тощо)."""
+    m = db.query(models.Master).filter(models.Master.id == master_id).first()
+    if not m:
+        raise HTTPException(status_code=404, detail="СТО не знайдено")
+    notes = []
+    if data.tier is not None:
+        m.tier = data.tier
+        notes.append(f"тариф: {data.tier}")
+    if data.owner_name is not None:
+        name = data.owner_name.strip()
+        if not name:
+            m.owner_id = None
+            notes.append("власника знято")
+        else:
+            from .friends import user_by_name
+            u = user_by_name(db, name)
+            if not u:
+                raise HTTPException(status_code=404, detail="Користувача не знайдено")
+            m.owner_id = u.id
+            notes.append(f"власник: {u.name}")
+    _log(db, actor, "master_update", "master", m.id, f"{m.name}; " + ", ".join(notes))
+    db.commit()
+    return {"id": m.id, "tier": m.tier, "owner": m.owner.name if m.owner else None}

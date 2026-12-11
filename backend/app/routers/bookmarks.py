@@ -61,7 +61,7 @@ def _resolve(db: Session, kind: str, ids: List[int], viewer_id: Optional[int] = 
                              tag="", timestamp=c.created_at)
     elif kind == "entry":
         for e in db.query(models.CarEntry).filter(models.CarEntry.id.in_(ids)):
-            if e.car.is_private and e.car.owner_id != viewer_id:
+            if (e.car.is_private and e.car.owner_id != viewer_id) or e.expense_only:
                 continue
             out[e.id] = dict(title=e.title, snippet=_clip(e.text), url=f"car.html?id={e.car_id}", author=e.car.owner.name,
                              tag=e.type or "", timestamp=e.timestamp, photo=bool(e.cover), thumb=_thumb(e.cover))
