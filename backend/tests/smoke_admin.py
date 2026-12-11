@@ -39,7 +39,8 @@ u2_id, U2 = make_user("Regular")
 # ---------- 1. кожен маршрут /admin віднесено до групи й захищено ----------
 OWNER_ONLY = {("POST", "/admin/users/{user_id}/role"), ("GET", "/admin/audit"),
               ("POST", "/admin/rooms"), ("PUT", "/admin/rooms/order"),
-              ("PATCH", "/admin/rooms/{slug}"), ("DELETE", "/admin/rooms/{slug}")}
+              ("PATCH", "/admin/rooms/{slug}"), ("DELETE", "/admin/rooms/{slug}"),
+              ("PATCH", "/admin/masters/{master_id}")}
 MOD_LEVEL = {
     ("GET", "/admin/stats"), ("GET", "/admin/stats/daily"), ("GET", "/admin/users"), ("GET", "/admin/recent"),
     ("POST", "/admin/users/{user_id}/ban"), ("POST", "/admin/users/{user_id}/unban"),
@@ -50,11 +51,12 @@ routes = {(m, r.path) for r in admin_module.router.routes for m in r.methods}
 ok(routes == OWNER_ONLY | MOD_LEVEL, "усі маршрути /admin віднесені до групи (новий маршрут без класифікації завалить тест)")
 
 def call(method, path, headers=None):
-    url = path.replace("{user_id}", "999999").replace("{kind}", "chat").replace("{item_id}", "999999").replace("{slug}", "nope")
+    url = path.replace("{user_id}", "999999").replace("{kind}", "chat").replace("{item_id}", "999999").replace("{slug}", "nope").replace("{master_id}", "999999")
     if path == "/admin/recent":
         url += "?kind=chat"
     body = {"role": "user"} if path.endswith("/role") else None
     if "/resolve" in path: body = {"resolution": "dismissed"}
+    if path == "/admin/masters/{master_id}": body = {"tier": "free"}
     if path == "/admin/rooms": body = {"slug": "x", "title": "x"}
     if path == "/admin/rooms/order": body = {"slugs": []}
     if path == "/admin/rooms/{slug}" and method == "PATCH": body = {"title": "x"}
